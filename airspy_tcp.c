@@ -764,7 +764,14 @@ extern "C" {
 		printf("Airspy library version %d.%d.%d\n\n", libversion.major_version, libversion.minor_version, libversion.revision);
 
 		while ((opt = getopt(argc, argv, "a:p:f:g:s:b:n:d:P:TD:W:v")) != -1) {
-			switch (opt) {
+			switch (opt)
+			{
+			case 'a':
+				addr = optarg;
+				break;
+			case 'p':
+				port = atoi(optarg);
+				break;
 			case 'f':
 				frequency = (uint32_t)atoi(optarg);
 				break;
@@ -774,38 +781,31 @@ extern "C" {
 			case 's':
 				samp_rate = (uint32_t)atoi(optarg);
 				break;
-			case 'a':
-				addr = optarg;
-				break;
-			case 'p':
-				port = atoi(optarg);
+			case 'b':
+				printf("Parameter b not supported.\n");
 				break;
 			case 'n':
 				llbuf_num = atoi(optarg);
 				break;
-			case 'T':
-				enable_biastee = 1;
+			case 'd':
+				printf("Parameter d not supported.\n");
 				break;
 			case 'P':
 				ppm_error = atoi(optarg);
 				break;
+			case 'T':
+				enable_biastee = 1;
+				break;
 			case 'D':
 				dshift = atoi(optarg);
 				break;
-			case 'v':
-				verbose = 1;
-				break;
-			case 'b':
-				break;
-			case 'd':
-				printf("Parameter d not supported.\n");
-				break;
-
 			case 'W':
 				printf("Bit width %d selected.\n", atoi(optarg));
 				BitWidth = atoi(optarg);
 				break;
-
+			case 'v':
+				verbose = 1;
+				break;
 			default:
 				usage();
 				break;
