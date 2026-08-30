@@ -4,7 +4,7 @@
 ### 2026-08-30
 Backporting improvements from https://github.com/softsyst/sdr_tcpip (by gurrsoft).
 
-**Compiling on Debian-ish distros**
+### Compiling on Debian-ish distros
 Ensure required libraries are installed:
 	sudo apt update
 	sudo apt install -y libairspy-dev libusb-1.0-0-dev
