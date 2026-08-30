@@ -39,6 +39,7 @@
 #include <sys/time.h>
 #include <netinet/in.h>
 #include <fcntl.h>
+#include <errno.h>
 #else
 #include <winsock2.h>
 #include "getopt/getopt.h"
@@ -482,7 +483,13 @@ extern "C" {
 				{
 					if (bytessent == SOCKET_ERROR)
 					{
+#ifdef _WIN32
 						printf("worker socket bye due to SOCKET_ERROR : %d\n", WSAGetLastError());
+#else
+						printf("worker socket bye due to SOCKET_ERROR : %d\n", errno);
+#endif
+						sighandler(0);
+						pthread_exit(NULL);
 					}
 					else if (do_exit)
 					{

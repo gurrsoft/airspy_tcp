@@ -113,7 +113,12 @@ void *ctrl_thread_fn(void *arg)
 	setsockopt(listensocket, SOL_SOCKET, SO_LINGER, (char *)&ling, sizeof(ling));
 	int retval = bind(listensocket, (struct sockaddr *)&local, sizeof(local));
 	if (retval == SOCKET_ERROR)
+#ifdef _WIN32
 		error = WSAGetLastError();
+#else
+		;
+#endif
+
 #ifdef _WIN32
 	ioctlsocket(listensocket, FIONBIO, &blockmode);
 #else
