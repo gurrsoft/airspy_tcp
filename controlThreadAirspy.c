@@ -41,10 +41,11 @@
 #ifdef NEED_PTHREADS_WORKARROUND
 #define HAVE_STRUCT_TIMESPEC
 #endif
+
 #include <pthread.h>
 
 //#include "rtl-sdr.h"
-#include "airspy.h"
+#include <libairspy/airspy.h>
 #include "airspy_tcp.h"
 //#include "convenience/convenience.h"
 

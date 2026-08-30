@@ -48,8 +48,8 @@
 #include <libusb.h>
 //#include "convenience/convenience.h"
 
-#include <airspy.h>
-#include <airspy_tcp.h>
+#include <libairspy/airspy.h>
+#include "airspy_tcp.h"
 
 #ifdef _WIN32
 #pragma comment(lib, "ws2_32.lib")
@@ -86,8 +86,9 @@ int gettimeofday(struct timeval *tp, void *tzp)
 
 
 #ifdef __cplusplus
-extern "C"
-{
+extern "C" {
+#endif
+
 	bool	load_airspyFunctions(HINSTANCE Handle);
 
 	extern pfn_airspy_lib_version airspy_lib_version;
@@ -1043,5 +1044,7 @@ extern "C"
 		printf("bye!\n");
 		return r >= 0 ? r : -r;
 	}
+
+#ifdef __cplusplus
 }
 #endif
