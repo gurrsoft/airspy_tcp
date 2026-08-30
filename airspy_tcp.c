@@ -850,7 +850,11 @@ extern "C" {
 			return -1;
 		}
 
-		samp_rate = 4096000;
+		if (samp_rate == 0) {
+			samp_rate = supported_samplerates[0];
+		}
+
+		if (verbose) fprintf(stderr, "setting starting samplerate to: %d\n", samp_rate);
 
 		if (samp_rate == 4096000) {
 			rr = (enum airspy_error) airspy_set_samplerate(dev, samp_rate);
