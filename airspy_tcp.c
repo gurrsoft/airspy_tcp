@@ -156,7 +156,7 @@ extern "C" {
 	static int ppm_error = 0;
 	static int ppm_error100 = 0;	//ppm error * 100
 	static int frequencyHz = 100000000;
-	static int BitWidth = 2; // 16-Bit default
+	static int BitWidth = 1; // 8-Bit default
 	static int dshift = 1;
 
 	static int enable_biastee = 0;
@@ -349,7 +349,7 @@ extern "C" {
 			//char *data;
 			struct llist *rpt = NULL;
 
-			if (BitWidth == 2) // 16-Bit default
+			if (BitWidth == 2) // 16-Bit
 			{
 				len = BitWidth*2 * transfer->sample_count; //bw== 1: 8, bw==2: 16 Bit transfer
 				uint8_t *buf;
