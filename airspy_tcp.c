@@ -353,19 +353,19 @@ extern "C" {
 			{
 				len = BitWidth*2 * transfer->sample_count; //bw== 1: 8, bw==2: 16 Bit transfer
 				uint8_t *buf;
-				buf = (uint8_t*)(transfer->samples);
-				rpt = (struct llist*)malloc(sizeof(struct llist));
-				rpt->data = (char*)malloc(len);
+				buf = (uint8_t*) (transfer->samples);
+				rpt = (struct llist*) malloc(sizeof(struct llist));
+				rpt->data = (char*) malloc(len);
 				rpt->len = len;
 				rpt->next = NULL;
 				memcpy(rpt->data, buf, len);
 			}
-			else if (BitWidth == 1) // 8-Bit 
+			else if (BitWidth == 1) // 8-Bit
 			{
 				len = BitWidth*2 * transfer->sample_count; //bw== 1: 8, bw==2: 16 Bit transfer
-				short* pIn = (short*)(transfer->samples);
-				rpt = (struct llist*)malloc(sizeof(struct llist));
-				uint8_t *buf = (uint8_t*)malloc(len);
+				short* pIn = (short*) (transfer->samples);
+				rpt = (struct llist*) malloc(sizeof(struct llist));
+				uint8_t *buf = (uint8_t*) malloc(len);
 				rpt->data = (char*)buf;
 				rpt->len = len;
 				rpt->next = NULL;
@@ -381,13 +381,13 @@ extern "C" {
 					buf[i] = tmp;// (uint8_t)((pIn[i] >> 6) + 127);	//I-data, Q-data alternating
 				}
 			}
-			else if (BitWidth == 0) // 4-Bit 
+			else if (BitWidth == 0) // 4-Bit
 			{
 				len = 2 * transfer->sample_count;			//bw == 0: 4,  bw== 1: 8, bw==2: 16 Bit transfer
-				short* pIn = (short*)(transfer->samples);
-				rpt = (struct llist*)malloc(sizeof(struct llist));
-				uint8_t *buf = (uint8_t*)malloc(len);
-				rpt->data = (char*)buf;
+				short* pIn = (short*) (transfer->samples);
+				rpt = (struct llist*) malloc(sizeof(struct llist));
+				uint8_t *buf = (uint8_t*) malloc(len);
+				rpt->data = (char*) buf;
 				rpt->len = len;
 				rpt->next = NULL;
 
