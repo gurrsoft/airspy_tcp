@@ -1001,11 +1001,12 @@ extern "C" {
 			printf("client accepted!\n");
 
 			memset(&dongle_info, 0, sizeof(dongle_info));
-			//memcpy(&dongle_info.magic, "RTL0", 4);
-			memcpy(&dongle_info.magic, "ASPY", 4);
+			memcpy(&dongle_info.magic, "RTL0", 4);
+			//memcpy(&dongle_info.magic, "ASPY", 4);
 
-			dongle_info.tuner_type = htonl(TUNER_AIRSPY);
-			dongle_info.tuner_type |= BitWidth << 16;			// Byte index 7
+			//dongle_info.tuner_type = htonl(TUNER_AIRSPY);
+			dongle_info.tuner_type = htonl(5);
+			//dongle_info.tuner_type |= BitWidth << 16;			// Byte index 7
 			dongle_info.tuner_gain_count = htonl(AIRSPY_VGA_GAIN_STEPS);
 
 			r = send(s, (const char *)&dongle_info, sizeof(dongle_info), 0);
