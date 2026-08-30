@@ -21,6 +21,9 @@
  * Modifications QIRX :
  * Copyright (C) 2019 by Clem Schmidt https://qirx.softsyst.com
  *
+ * Further modifications and improvements :
+ * Copyright (C) 2026 by https://github.com/gurrsoft
+ *
  */
 
 #include <errno.h>
