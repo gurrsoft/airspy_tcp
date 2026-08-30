@@ -44,6 +44,7 @@
 #include "getopt/getopt.h"
 #define usleep(x) Sleep(x/1000)
 #endif
+
 #include <pthread.h>
 #include <libusb.h>
 //#include "convenience/convenience.h"
@@ -62,6 +63,7 @@ typedef int socklen_t;
 #define SOCKET int
 #define SOCKET_ERROR -1
 #endif
+
 #ifdef _WIN32
 
 /* Offset between 1/1/1601 and 1/1/1970 in 100 nanosec units */
@@ -308,7 +310,7 @@ extern "C" {
 		if (!dev )
 			return -1;
 
-		for (int i=0; i < len; i++)
+		for (int i = 0; i < len; i++)
 		{
 			if (started && (i >=20 ))// && i <=27 ))
 			{
@@ -407,15 +409,16 @@ extern "C" {
 					buf[i] = b4;
 				}
 			}
+
 			pthread_mutex_lock(&ll_mutex);
 
 			if (ls_buffer == NULL) {
 				ls_buffer = le_buffer = rpt;
-			}
-			else {
+			} else {
 				le_buffer->next = rpt;
 				le_buffer = rpt;
 			}
+
 			global_numq++;
 
 			if (global_numq > llbuf_num) {
@@ -431,6 +434,7 @@ extern "C" {
 			pthread_cond_signal(&cond);
 			pthread_mutex_unlock(&ll_mutex);
 		}
+
 		return 0;
 	}
 
@@ -488,6 +492,7 @@ extern "C" {
 					pthread_exit(NULL);
 				}
 			}
+
 			free(curelem->data);
 			free(curelem);
 		}
@@ -571,7 +576,9 @@ extern "C" {
 	{
 		frequencyHz = f;
 		int r;
-		uint32_t ff = (uint32_t)((float)f*(1.0 + (float)ppm_error / 1e6));
+		uint32_t ff;
+
+		ff = (uint32_t)((float)f*(1.0 + (float)ppm_error / 1e6));
 		r = airspy_set_freq(dev, ff);
 		if (r != AIRSPY_SUCCESS)
 			printf("Set frequency %d failed with %d", ff, r);
@@ -846,19 +853,16 @@ extern "C" {
 				airspy_exit();
 				return -1;
 			}
-		}
-		else if (samp_rate) {
-			rr = (airspy_error)set_samplerate(samp_rate);
-			//rr = (airspy_error)airspy_set_samplerate(dev, 4096000);
-			if (rr != AIRSPY_SUCCESS) { 
+		} else if (samp_rate) {
+			rr = (enum airspy_error) set_samplerate(samp_rate);
+			if (rr != AIRSPY_SUCCESS) {
 
 				fprintf(stderr, "set_samplerate() failed: %s (%d)\n", airspy_error_name(rr), rr);
 				airspy_close(dev);
 				airspy_exit();
 				return -1;
 			}
-		}
-		else {
+		} else {
 			r = airspy_set_samplerate(dev, fscount - 1);
 			if (r != AIRSPY_SUCCESS) {
 				fprintf(stderr, "airspy_set_samplerate() failed: %s (%d)\n", airspy_error_name(rr), r);
