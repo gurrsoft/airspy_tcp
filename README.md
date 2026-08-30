@@ -4,6 +4,20 @@
 **2026-08-30**
 Backporting improvements from https://github.com/softsyst/sdr_tcpip (by gurrsoft).
 
+**Compiling on Debian-ish distros**
+Ensure required libraries are installed:
+	sudo apt update
+	sudo apt install -y libairspy-dev libusb-1.0-0-dev
+
+You may need `pthread` as well. You probably want to install `airspy` package as well.
+
+Clone the repository and compile it:
+	git clone ...
+	cd airspy_tcp
+	make
+
+If all worked out you should see the compiled binary `airspy_tcp` in the directory. Copy or move it to your preferred location, then start using it.
+
 **Original**
 airspy_tcp is a direct port of [rtl_tcp](https://github.com/osmocom/rtl-sdr) for the [airspy](https://airspy.com/).
 
