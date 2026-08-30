@@ -432,69 +432,6 @@ extern "C"
 		return 0;
 	}
 
-	//static void *tcp_worker(void *arg)
-	//{
-	//	struct llist *curelem, *prev;
-	//	int bytesleft, bytessent, index;
-	//	struct timeval tv = { 1,0 };
-	//	struct timespec timeToWait;
-	//	struct timeval now;
-	//	fd_set writefds;
-	//	int r = 0;
-
-	//	while (1) {
-	//		if (do_exit)
-	//			pthread_exit(0);
-
-	//		gettimeofday(&now, NULL);
-	//		timeToWait.tv_sec = now.tv_sec + 60;
-	//		timeToWait.tv_nsec = now.tv_usec * 1000;
-
-	//	//https://stackoverflow.com/questions/1486833/pthread-cond-timedwait
-	//		pthread_mutex_lock(&ll_mutex);
-	//		r = pthread_cond_timedwait(&cond, &ll_mutex, &timeToWait);
-	//		if (r == ETIMEDOUT) {
-	//			pthread_mutex_unlock(&ll_mutex);
-	//			printf("worker cond timeout\n");
-	//			sighandler(0);
-	//			pthread_exit(NULL);
-	//		}
-
-	//		curelem = ls_buffer;
-	//		ls_buffer = 0;
-	//		pthread_mutex_unlock(&ll_mutex);
-
-	//		while (curelem != 0) {
-	//			bytesleft = curelem->len;
-	//			index = 0;
-	//			bytessent = 0;
-	//			while (bytesleft > 0) {
-	//				FD_ZERO(&writefds);
-	//				FD_SET(s, &writefds);
-	//				tv.tv_sec = 1;
-	//				tv.tv_usec = 0;
-	//				r = select(s + 1, NULL, &writefds, NULL, &tv);
-	//				if (r) {
-	//					bytessent = send(s, &curelem->data[index], bytesleft, 0);
-	//					bytesleft -= bytessent;
-	//					index += bytessent;
-	//				}
-	//				if (bytessent == SOCKET_ERROR || do_exit) {
-	//					printf("worker socket bye\n");
-	//					if (!do_exit)
-	//						sighandler(0);
-	//					pthread_exit(NULL);
-	//				}
-	//			}
-	//			prev = curelem;
-	//			curelem = curelem->next;
-	//			free(prev->data);
-	//			free(prev);
-	//		}
-	//	}
-	//	return NULL;
-	//}
-
 
 	static void *tcp_worker(void *arg)
 	{
@@ -525,9 +462,6 @@ extern "C"
 			bytesleft = curelem->len;
 			index = 0;
 			while (bytesleft > 0) {
-				//bytessent = send(s, &curelem->data[index], bytesleft, 0);
-				//bytesleft -= bytessent;
-				//index += bytessent;
 				FD_ZERO(&writefds);
 				FD_SET(s, &writefds);
 				tv.tv_sec = 1;
@@ -601,7 +535,6 @@ extern "C"
 		//test
 		if (fs == 2048000)
 			fs = 4096000;
-			//fs = 3000000;
 
 		// undocumented case
 		if (fs == 4096000)
@@ -788,14 +721,10 @@ extern "C"
 #else
 		struct sigaction sigact, sigign;
 #endif
+
 		printf("airspy_tcp, an I/Q data server for Airspy receivers\n"
 			"Version 0.14 for QIRX, 04.10.2021\n\n");
 
-		//for (int k = 0; k < argc; k++)
-		//{
-		//	printf(argv[k]); 
-		//	printf("\n"); 
-		//}
 		int lastError = 0;
 		HINSTANCE Handle = LoadLibrary("libairspy.dll");
 		if (Handle == 0)
