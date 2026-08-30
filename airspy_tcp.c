@@ -562,7 +562,7 @@ extern "C" {
 
 		for (i = 0; i < fscount; i++)
 		{
-			if (fs == 2048000u && supported_samplerates[i] == 3000000u || supported_samplerates[i] == fs) 
+			if ((fs == 2048000u && supported_samplerates[i] == 3000000u) || supported_samplerates[i] == fs)
 				break;
 			if (i >= fscount) {
 				printf("sample rate %d not supported\n", fs);
