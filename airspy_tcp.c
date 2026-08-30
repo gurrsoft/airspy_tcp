@@ -703,7 +703,7 @@ extern "C" {
 	int main(int argc, char *const * argv)
 	{
 		int r, opt, i;
-		airspy_error rr = AIRSPY_SUCCESS;
+		enum airspy_error rr = AIRSPY_SUCCESS;
 		char* addr = "127.0.0.1";
 		int port = 1234;
 		uint32_t frequency = 100000000, samp_rate = 0;
@@ -845,8 +845,8 @@ extern "C" {
 		samp_rate = 4096000;
 
 		if (samp_rate == 4096000) {
-			rr = (airspy_error)airspy_set_samplerate(dev, samp_rate);
-			if (rr != AIRSPY_SUCCESS) { 
+			rr = (enum airspy_error) airspy_set_samplerate(dev, samp_rate);
+			if (rr != AIRSPY_SUCCESS) {
 
 				fprintf(stderr, "set_samplerate() failed: %s (%d)\n", airspy_error_name(rr), rr);
 				airspy_close(dev);
