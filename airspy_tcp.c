@@ -295,7 +295,7 @@ extern "C" {
 		return (r == len) ? 0 : -1;
 	}
 
-	void airspy_set_i2c_repeater(airspy_device *dev, int on)
+	void airspy_set_i2c_repeater(struct airspy_device *dev, int on)
 	{
 		airspy_demod_write_reg(dev, 1, 0x01, on ? 0x18 : 0x10, 1);
 	}
@@ -303,7 +303,7 @@ extern "C" {
 
 	static int started = 0;
 
-	int airspy_get_tuner_register(airspy_device *dev, uint8_t* data, int len)
+	int airspy_get_tuner_register(struct airspy_device *dev, uint8_t* data, int len)
 	{
 		int r = 0;
 
