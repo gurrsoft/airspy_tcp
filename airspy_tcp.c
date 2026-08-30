@@ -156,6 +156,7 @@ extern "C" {
 	static struct airspy_device* dev = NULL;
 	static uint32_t fscount, *supported_samplerates;
 	static int verbose = 0;
+	static int identity = 0;
 	static int ppm_error = 0;
 	static int ppm_error100 = 0;	//ppm error * 100
 	static int frequencyHz = 100000000;
@@ -186,6 +187,7 @@ extern "C" {
 			"\t[-P ppm_error (default: 0) ]\n"
 			//"\t[-D g digital shift (default : 1) ]\n"
 			"\t[-W sample width 0=4bit, 1=8bit, 2=16bit (default: 1)]\n"
+			"\t[-A use alternate identity Airspy in protocol header (default: RTL-SDR)]\n"
 			"\t[-v Verbose ]\n");
 		exit(1);
 	}
@@ -766,7 +768,7 @@ extern "C" {
 
 		printf("Airspy library version %d.%d.%d\n\n", libversion.major_version, libversion.minor_version, libversion.revision);
 
-		while ((opt = getopt(argc, argv, "a:p:f:g:s:b:n:d:P:TD:W:v")) != -1) {
+		while ((opt = getopt(argc, argv, "a:p:f:g:s:b:n:d:P:TD:W:A:v")) != -1) {
 			switch (opt)
 			{
 			case 'a':
@@ -808,6 +810,9 @@ extern "C" {
 				break;
 			case 'v':
 				verbose = 1;
+				break;
+			case 'A':
+				identity = 1;
 				break;
 			default:
 				usage();
@@ -1003,13 +1008,18 @@ extern "C" {
 
 			printf("client accepted!\n");
 
-			memset(&dongle_info, 0, sizeof(dongle_info));
-			memcpy(&dongle_info.magic, "RTL0", 4);
-			//memcpy(&dongle_info.magic, "ASPY", 4);
+			if (identity == 0) {
+				memset(&dongle_info, 0, sizeof(dongle_info));
+				memcpy(&dongle_info.magic, "RTL0", 4);
 
-			//dongle_info.tuner_type = htonl(TUNER_AIRSPY);
-			dongle_info.tuner_type = htonl(5);
-			//dongle_info.tuner_type |= BitWidth << 16;			// Byte index 7
+				dongle_info.tuner_type = htonl(5);
+			} else {
+				memcpy(&dongle_info.magic, "ASPY", 4);
+
+				dongle_info.tuner_type = htonl(TUNER_AIRSPY);
+				dongle_info.tuner_type |= BitWidth << 16;			// Byte index 7
+			}
+
 			dongle_info.tuner_gain_count = htonl(AIRSPY_VGA_GAIN_STEPS);
 
 			r = send(s, (const char *)&dongle_info, sizeof(dongle_info), 0);
