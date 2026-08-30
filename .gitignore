@@ -1,0 +1,14 @@
+*.o
+
+# compiled binary
+airspy_tcp
+
+# local temp copies
+*.c_
+*.c__
+*.h_
+*.h__
+Makefile_
+Makefile__
+
+build.sh
