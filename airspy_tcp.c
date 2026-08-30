@@ -129,8 +129,6 @@ extern "C" {
 	// -cs- Concurrent lock for the ...
 #ifdef __MINGW32__
 	static pthread_mutex_t cs_mutex = PTHREAD_RECURSIVE_MUTEX_INITIALIZER;
-#else
-	static pthread_mutex_t cs_mutex = PTHREAD_RECURSIVE_MUTEX_INITIALIZER_NP;
 #endif
 	static pthread_t tcp_worker_thread;
 	static pthread_t command_thread;
