@@ -84,8 +84,9 @@ void *ctrl_thread_fn(void *arg)
 	struct sockaddr_in local, remote;
 	socklen_t rlen;
 
-	int error = 0;
-	int ret = 0, len;
+	//int error = 0;
+	//int ret = 0, len;
+	int len;
 	fd_set connfds;
 	fd_set writefds;
 	int bytesleft, bytessent, index;
@@ -97,7 +98,7 @@ void *ctrl_thread_fn(void *arg)
 	int wait = data->wait;
 	char *addr = data->addr;
 	int* do_exit = data->pDoExit;
-	u_long blockmode = 1;
+	//u_long blockmode = 1;
 
 	memset(reg_values, 0, NUM_I2C_REGISTERS);
 

@@ -346,7 +346,7 @@ extern "C" {
 
 		if (!do_exit) {
 			int i;
-			char *data;
+			//char *data;
 			struct llist *rpt = NULL;
 
 			if (BitWidth == 2) // 16-Bit default
@@ -443,8 +443,8 @@ extern "C" {
 		struct llist *curelem;
 		int bytesleft, bytessent, index;
 		struct timeval tv = { 1,0 };
-		struct timespec ts;
-		struct timeval tp;
+		//struct timespec ts;
+		//struct timeval tp;
 		fd_set writefds;
 		int r = 0;
 
@@ -709,7 +709,7 @@ extern "C" {
 
 	int main(int argc, char *const * argv)
 	{
-		int r, opt, i;
+		int r, opt; //i;
 		enum airspy_error rr = AIRSPY_SUCCESS;
 		char* addr = "127.0.0.1";
 		int port = 1234;
@@ -724,7 +724,7 @@ extern "C" {
 		SOCKET listensocket;
 		socklen_t rlen;
 		fd_set readfds;
-		u_long blockmode = 1;
+		//u_long blockmode = 1;
 		dongle_info_t dongle_info;
 		pthread_t thread_ctrl; //-cs- for periodically reading the register values
 		int do_exit_thrd_ctrl = 0;
