@@ -89,6 +89,7 @@ int gettimeofday(struct timeval *tp, void *tzp)
 extern "C" {
 #endif
 
+#ifdef _WIN32
 	bool	load_airspyFunctions(HINSTANCE Handle);
 
 	extern pfn_airspy_lib_version airspy_lib_version;
@@ -117,6 +118,7 @@ extern "C" {
 	extern pfn_airspy_set_packing airspy_set_packing;
 	extern pfn_airspy_r820t_write airspy_r820t_write;
 	extern pfn_airspy_r820t_read airspy_r820t_read;
+#endif
 
 
 	static SOCKET s;
@@ -725,6 +727,7 @@ extern "C" {
 		printf("airspy_tcp, an I/Q data server for Airspy receivers\n"
 			"Version 0.14 for QIRX, 04.10.2021\n\n");
 
+#ifdef _WIN32
 		int lastError = 0;
 		HINSTANCE Handle = LoadLibrary("libairspy.dll");
 		if (Handle == 0)
@@ -738,6 +741,7 @@ extern "C" {
 			printf("Cannot load functions from libairspy.dll library.\n");
 			return -1;
 		}
+#endif
 
 		airspy_lib_version_t libversion;
 		airspy_lib_version(&libversion);
