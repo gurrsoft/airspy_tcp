@@ -347,7 +347,7 @@ extern "C" {
 		if (!do_exit) {
 			int i;
 			char *data;
-			struct llist *rpt;
+			struct llist *rpt = NULL;
 
 			if (BitWidth == 2) // 16-Bit default
 			{
