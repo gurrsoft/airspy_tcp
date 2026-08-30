@@ -182,6 +182,7 @@ extern "C" {
 			"\t[-T enable bias-T ]\n"
 			"\t[-P ppm_error (default: 0) ]\n"
 			//"\t[-D g digital shift (default : 1) ]\n"
+			"\t[-W sample width 0=4bit, 1=8bit, 2=16bit (default: 1)]\n"
 			"\t[-v Verbose ]\n");
 		exit(1);
 	}
