@@ -29,7 +29,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdbool.h>
-#include <stdexcept>
 
 #ifndef _WIN32
 #include <unistd.h>
@@ -796,19 +795,11 @@ extern "C"
 		if (argc < optind)
 			usage();
 
-		try
-		{
-			r = airspy_open(&dev);
-			if (r != AIRSPY_SUCCESS) {
-				fprintf(stderr, "airspy_open() failed: %s (%d)\n", airspy_error_name(rr), r);
-				airspy_exit();
-				return -1;
-			}
-
-		}
-		catch (const std::exception& e)
-		{
-
+		r = airspy_open(&dev);
+		if (r != AIRSPY_SUCCESS) {
+			fprintf(stderr, "airspy_open() failed: %s (%d)\n", airspy_error_name(rr), r);
+			airspy_exit();
+			return -1;
 		}
 
 		r = airspy_set_sample_type(dev, AIRSPY_SAMPLE_INT16_IQ);
