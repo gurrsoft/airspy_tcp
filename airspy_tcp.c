@@ -640,8 +640,8 @@ extern "C" {
 			case SET_GAIN_MODE://0x03
 				if (verbose) printf("set gain mode %d : not implemented \n", ntohl(cmd.param));
 			case SET_GAIN://0x04
-				//if (verbose) printf("set gain : %d\n", ntohl(cmd.param));
-				//airspy_set_linearity_gain(dev, (ntohl(cmd.param) + 250) / 37);
+				if (verbose) printf("set gain : %d\n", ntohl(cmd.param));
+				airspy_set_linearity_gain(dev, (ntohl(cmd.param) + 250) / 37);
 				break;
 			case SET_FREQUENCY_CORRECTION://0x05
 				if (verbose) printf("set freq correction %d\n", ntohl(cmd.param));
@@ -655,7 +655,7 @@ extern "C" {
 				if (verbose) printf("set test mode %d: not impmemented\n", ntohl(cmd.param));
 				break;
 			case SET_AGC_MODE://0x08
-				//set_agc(ntohl(cmd.param));
+				set_agc(ntohl(cmd.param));
 				break;
 			case SET_DIRECT_SAMPLING://0x09
 				if (verbose) printf("set direct sampling %d: not implemented\n", ntohl(cmd.param));
@@ -891,23 +891,23 @@ extern "C" {
 			return -1;
 		}
 
-		//if (0 == gain) {
-		//	/* Enable automatic gain */
-		//r = set_agc(1);
-		//	if (r != AIRSPY_SUCCESS) {
-		//		fprintf(stderr, "airspy_set agc failed: %s (%d)\n", airspy_error_name(rr), r);
-		//	}
-		//}
-		//else {
-		//	r = airspy_set_linearity_gain(dev, (gain + 250) / 37);
-		//	if (r != AIRSPY_SUCCESS) {
-		//		fprintf(stderr, "set gains failed: %s (%d)\n", airspy_error_name(rr), r);
-		//		airspy_close(dev);
-		//		airspy_exit();
-		//		return -1;
-		//	}
-		//	if (verbose) fprintf(stderr, "Tuner gain set to %f dB.\n", gain / 10.0);
-		//}
+		if (0 == gain) {
+			/* Enable automatic gain */
+		r = set_agc(1);
+			if (r != AIRSPY_SUCCESS) {
+				fprintf(stderr, "airspy_set agc failed: %s (%d)\n", airspy_error_name(rr), r);
+			}
+		} else {
+			r = airspy_set_linearity_gain(dev, (gain + 250) / 37);
+			if (r != AIRSPY_SUCCESS) {
+				fprintf(stderr, "set gains failed: %s (%d)\n", airspy_error_name(rr), r);
+				airspy_close(dev);
+				airspy_exit();
+				return -1;
+			}
+
+			if (verbose) fprintf(stderr, "Tuner gain set to %f dB.\n", gain / 10.0);
+		}
 
 		r = airspy_set_rf_bias(dev, enable_biastee);
 		if (r != AIRSPY_SUCCESS) {
