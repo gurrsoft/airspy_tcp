@@ -686,11 +686,13 @@ extern "C" {
 				//	printf("set to lower sideband\n");
 				//rtlsdr_set_tuner_sideband(dev, tmp);
 				break;
+#ifdef SET_FREQUENCYCORRECTION_PPM100
 			case SET_FREQUENCYCORRECTION_PPM100: // 0x4a
 				if (verbose) printf("set freq correction ppm*100: %d\n", ntohl(cmd.param));
 				ppm_error100 = -ntohl(cmd.param);
 				set_freq(frequencyHz);
 				break;
+#endif
 			default:
 				break;
 			}
