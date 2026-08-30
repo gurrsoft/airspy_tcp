@@ -24,6 +24,12 @@
 extern "C" {
 #endif
 
+#ifndef _WIN32
+#define SOCKET int
+#define byte int8_t
+#define _int64 int64_t
+#endif
+
 
 /*!
  * This enum defines the possible commands in rtl_tcp
@@ -79,6 +85,7 @@ ctrl_thread_data_t;
 void *ctrl_thread_fn(void *arg);
 
 int airspy_get_tuner_register(struct airspy_device *dev, unsigned char* data, int len);
+int main(int argc, char *const * argv);
 
 #define TUNER_AIRSPY 11
 #define AIRSPY_LINEARITY_GAIN_STEPS 22
