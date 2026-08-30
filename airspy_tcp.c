@@ -476,9 +476,7 @@ extern "C" {
 					bytessent = send(s, &curelem->data[index], bytesleft, 0);
 					bytesleft -= bytessent;
 					index += bytessent;
-				}
-				if (bytessent == SOCKET_ERROR || do_exit)
-				{
+
 					if (bytessent == SOCKET_ERROR)
 					{
 #ifdef _WIN32
@@ -489,10 +487,12 @@ extern "C" {
 						sighandler(0);
 						pthread_exit(NULL);
 					}
-					else if (do_exit)
-					{
-						printf("worker socket bye due to exit request\n");
-					}
+				}
+
+				if (do_exit)
+				{
+					printf("worker socket bye due to exit request\n");
+
 					sighandler(0);
 					pthread_exit(NULL);
 				}
