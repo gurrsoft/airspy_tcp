@@ -80,7 +80,7 @@ void *ctrl_thread_fn(void *arg)
 	struct timeval tv = { 1,0 };
 	struct linger ling = { 1,0 };
 	SOCKET listensocket;
-	SOCKET controlSocket;
+	SOCKET controlSocket = -1;
 	struct sockaddr_in local, remote;
 	socklen_t rlen;
 
@@ -191,7 +191,7 @@ sleep:
 			usleep(wait);
 		}
 close:
-		closesocket(controlSocket);
+		if (controlSocket != -1) closesocket(controlSocket);
 		if (*do_exit)
 		{
 			closesocket(listensocket);
