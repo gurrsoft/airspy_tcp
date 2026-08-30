@@ -55,6 +55,7 @@
 
 #include <libairspy/airspy.h>
 #include "airspy_tcp.h"
+#include "version.h"
 
 #ifdef _WIN32
 #pragma comment(lib, "ws2_32.lib")
@@ -745,7 +746,7 @@ extern "C" {
 #endif
 
 		printf("airspy_tcp, an I/Q data server for Airspy receivers\n"
-			"Version 0.14 for QIRX, 04.10.2021\n\n");
+			"Version " VERSION ", " VERSION_DATE "\n\n");
 
 #ifdef _WIN32
 		int lastError = 0;
