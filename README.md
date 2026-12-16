@@ -2,6 +2,15 @@
 ## a rtl-tcp compatible, IQ server for airspy SDR
 
 ### 2026-12-16
+New feature: `-Q` resampling mode
+
+Airspy devices support only a handful of hardware sample rates each (the Airspy Mini, for instance, offers 3 MSPS and 6 MSPS; other models have different sets). With `-Q <quality>` the server resamples the SDR data on the fly (using [libsamplerate](https://libsamplerate.github.io/libsamplerate/)) so clients can request any "standard" rtl-sdr sample rate, e.g. 2048000 or 250000. Quality: `0` best, `1` medium, `2` fastest (matching the library's SINC filter qualities). Using `-Q` implicitly enables resampling.
+
+- If `-s` is **not** given, the program picks the hardware rate per client request: the smallest supported rate that is >= the client rate and forms a "round" ratio with it (small numerator/denominator, e.g. 2/1 or 3/2). For the Airspy Mini's rates, a client asking 2048000 gets hardware 4096000 (2/1, the undocumented rate), 2000000 gets 3000000 (3/2), 4000000 gets 6000000 (3/2). If the client rate is above every hardware rate, an error is printed and the previous setting keeps streaming.
+- If `-s` **is** given, that hardware rate is always used and the program upsamples or downsamples to the client rate as needed; upsampling emits a warning, since it cannot create information the radio never sampled.
+
+New feature: `-v` is now layered — `-v` for verbose output, `-v -v` (or `-vv`) for debug traces such as individual protocol commands.
+
 New feature: `-r` release mode
 
 The device is opened at startup only to read out the supported sample rates, then released. It is (re)opened and configured when the first client
@@ -15,7 +24,7 @@ Backporting improvements from https://github.com/softsyst/sdr_tcpip (by gurrsoft
 Ensure required libraries are installed:
 
 	sudo apt update
-	sudo apt install -y libairspy-dev libusb-1.0-0-dev
+	sudo apt install -y libairspy-dev libusb-1.0-0-dev libsamplerate0-dev
 
 You may need `pthread` as well. You probably want to install `airspy` package as well.
 

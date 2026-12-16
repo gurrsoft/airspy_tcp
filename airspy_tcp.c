@@ -32,6 +32,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdbool.h>
+#include <math.h>
 
 #ifndef _WIN32
 #include <unistd.h>
@@ -53,8 +54,10 @@
 #include <libusb.h>
 //#include "convenience/convenience.h"
 
+#include <samplerate.h>
 #include <libairspy/airspy.h>
 #include "airspy_tcp.h"
+#include "rate_select.h"
 #include "version.h"
 
 #ifdef _WIN32
@@ -128,7 +131,7 @@ extern "C" {
 #endif
 
 
-	static SOCKET s;
+	static SOCKET client_socket;
 
 	// -cs- Concurrent lock for the ...
 #ifdef __MINGW32__
@@ -161,7 +164,7 @@ extern "C" {
 	void airspy_dev_unlock(void) { pthread_mutex_unlock(&dev_mutex); }
 
 	static uint32_t fscount, *supported_samplerates;
-	static int verbose = 0;
+	static int verbose = 0;		// 0 = quiet, 1 = verbose, 2 = debug traces
 	static int identity = 0;
 	static int ppm_error = 0;
 	static int ppm_error100 = 0;	//ppm error * 100
@@ -173,13 +176,30 @@ extern "C" {
 	static int global_numq = 0;
 	static int release_when_idle = 0;	// -r: close the device when no clients are connected
 	static uint32_t frequency = 100000000;	// starting frequency [Hz], applied on every (re)open
-	static uint32_t samp_rate = 0;			// starting sample rate [Hz], 0 = first supported rate
+	static uint32_t samp_rate = 0;			// -s: fixed hardware sample rate [Hz], 0 = not given
+
+	// resampling (-Q)
+	static int resample_quality = -1;	// -1: disabled; 0/1/2: libsamplerate SINC quality
+	static SRC_STATE *src_state = NULL;	// NULL: pass-through, no resampling active
+	static double resample_ratio = 1.0;	// client rate / hw rate
+	static uint32_t client_rate = 0;	// rate currently requested by the client
+	static uint32_t hw_rate = 0;		// hardware sample rate actually programmed
+	static pthread_mutex_t resample_mutex;	// guards src_state/resample_ratio against rate switches
 
 	static struct llist *ls_buffer = NULL;
 	static struct llist *le_buffer = NULL;
 	static int llbuf_num = 64;
 
+	// Set by the signal handler only: a real shutdown request. Never cleared
+	// between client sessions, so a signal arriving during session teardown
+	// cannot be lost.
 	static volatile int do_exit = 0;
+
+	// Set by a worker thread when its client session ends (socket error or
+	// EOF), to wake the other worker so the session can be torn down. Reset
+	// when the next client session starts. Distinct from do_exit so that
+	// worker-driven session ends never look like shutdown requests.
+	static volatile int client_gone = 0;
 
 
 
@@ -190,7 +210,7 @@ extern "C" {
 			"\t[-p listen port (default: 1234)]\n"
 			"\t[-f frequency to tune to [Hz]]\n"
 			"\t[-g gain (default: 0 for auto)]\n"
-			"\t[-s samplerate in Hz . For DAB usage, 4096000 must be used]\n"
+			"\t[-s samplerate in Hz ]\n"
 			"\t[-n max number of linked list buffer to keep ]\n"
 			"\t[-T enable bias-T ]\n"
 			"\t[-P ppm_error (default: 0) ]\n"
@@ -198,7 +218,8 @@ extern "C" {
 			"\t[-W sample width 0=4bit, 1=8bit, 2=16bit (default: 1)]\n"
 			"\t[-A use alternate identity Airspy in protocol header (default: RTL-SDR)]\n"
 			"\t[-r release the device when no clients are connected (reopen on each client) ]\n"
-			"\t[-v Verbose ]\n");
+			"\t[-Q resampling quality 0=best, 1=medium, 2=fastest (enables resampling; -s becomes optional) ]\n"
+			"\t[-v Verbose (repeat for debug traces: -v -v) ]\n");
 		exit(1);
 	}
 
@@ -354,101 +375,201 @@ extern "C" {
 	//-cs end
 
 
-	static int rx_callback(airspy_transfer_t* transfer)
+	// Convert int16 I/Q samples to the output format selected with -W and
+	// queue them for sending. Called from rx_callback only.
+	static void enqueue_iq(short *pIn, int sample_count)
 	{
 		int len;
+		int i;
+		struct llist *rpt = NULL;
 
-		len = BitWidth*2 * transfer->sample_count; //bw== 1: 8, bw==2: 16 Bit transfer
-
-		if (!do_exit) {
-			int i;
-			//char *data;
-			struct llist *rpt = NULL;
-
-			if (BitWidth == 2) // 16-Bit
-			{
-				len = BitWidth*2 * transfer->sample_count; //bw== 1: 8, bw==2: 16 Bit transfer
-				uint8_t *buf;
-				buf = (uint8_t*) (transfer->samples);
-				rpt = (struct llist*) malloc(sizeof(struct llist));
-				rpt->data = (char*) malloc(len);
-				rpt->len = len;
-				rpt->next = NULL;
-				memcpy(rpt->data, buf, len);
-			}
-			else if (BitWidth == 1) // 8-Bit
-			{
-				len = BitWidth*2 * transfer->sample_count; //bw== 1: 8, bw==2: 16 Bit transfer
-				short* pIn = (short*) (transfer->samples);
-				rpt = (struct llist*) malloc(sizeof(struct llist));
-				uint8_t *buf = (uint8_t*) malloc(len);
-				rpt->data = (char*)buf;
-				rpt->len = len;
-				rpt->next = NULL;
-
-				for (i = 0; i < len; i++)
-				{
-					//restore the unsigned 12-Bit signal
-					int tmp = (pIn[i] >> 4) + 2048 ;
-
-					// cut the four low order bits
-					tmp >>= 4;
-
-					buf[i] = tmp;// (uint8_t)((pIn[i] >> 6) + 127);	//I-data, Q-data alternating
-				}
-			}
-			else if (BitWidth == 0) // 4-Bit
-			{
-				len = 2 * transfer->sample_count;			//bw == 0: 4,  bw== 1: 8, bw==2: 16 Bit transfer
-				short* pIn = (short*) (transfer->samples);
-				rpt = (struct llist*) malloc(sizeof(struct llist));
-				uint8_t *buf = (uint8_t*) malloc(len);
-				rpt->data = (char*) buf;
-				rpt->len = len;
-				rpt->next = NULL;
-
-				for (i = 0; i < len; i++)
-				{
-					//I-Byte
-					uint8_t b = (uint8_t)(pIn[2*i] / 64 + 127);	//I-data
-					// Low order nibble
-					byte b2 = b >> 4;
-					b2 &= 0x0f;
-
-					//Q-Byte
-					b = (uint8_t)(pIn[2*i +1] / 64 + 127);	//Q-data 
-					// High order nibble
-					byte b3 = b & 0xf0;
-
-					byte b4 = b2 | b3;
-					buf[i] = b4;
-				}
-			}
-
-			pthread_mutex_lock(&ll_mutex);
-
-			if (ls_buffer == NULL) {
-				ls_buffer = le_buffer = rpt;
-			} else {
-				le_buffer->next = rpt;
-				le_buffer = rpt;
-			}
-
-			global_numq++;
-
-			if (global_numq > llbuf_num) {
-				struct llist *curelem;
-				curelem = ls_buffer;
-				ls_buffer = ls_buffer->next;
-				if (ls_buffer == NULL) le_buffer = NULL;
-				global_numq--;
-				free(curelem->data);
-				free(curelem);
-			}
-
-			pthread_cond_signal(&cond);
-			pthread_mutex_unlock(&ll_mutex);
+		if (BitWidth == 2) // 16-Bit
+		{
+			len = BitWidth*2 * sample_count; //bw== 1: 8, bw==2: 16 Bit transfer
+			uint8_t *buf;
+			buf = (uint8_t*) (pIn);
+			rpt = (struct llist*) malloc(sizeof(struct llist));
+			rpt->data = (char*) malloc(len);
+			rpt->len = len;
+			rpt->next = NULL;
+			memcpy(rpt->data, buf, len);
 		}
+		else if (BitWidth == 1) // 8-Bit
+		{
+			len = BitWidth*2 * sample_count; //bw== 1: 8, bw==2: 16 Bit transfer
+			rpt = (struct llist*) malloc(sizeof(struct llist));
+			uint8_t *buf = (uint8_t*) malloc(len);
+			rpt->data = (char*)buf;
+			rpt->len = len;
+			rpt->next = NULL;
+
+			for (i = 0; i < len; i++)
+			{
+				//restore the unsigned 12-Bit signal
+				int tmp = (pIn[i] >> 4) + 2048 ;
+
+				// cut the four low order bits
+				tmp >>= 4;
+
+				buf[i] = tmp;// (uint8_t)((pIn[i] >> 6) + 127);	//I-data, Q-data alternating
+			}
+		}
+		else if (BitWidth == 0) // 4-Bit
+		{
+			// one byte per I/Q pair (I in the low nibble, Q in the high nibble)
+			len = sample_count;
+			rpt = (struct llist*) malloc(sizeof(struct llist));
+			uint8_t *buf = (uint8_t*) malloc(len);
+			rpt->data = (char*) buf;
+			rpt->len = len;
+			rpt->next = NULL;
+
+			for (i = 0; i < sample_count; i++)
+			{
+				//I-Byte
+				uint8_t b = (uint8_t)(pIn[2*i] / 64 + 127);	//I-data
+				// Low order nibble
+				byte b2 = b >> 4;
+				b2 &= 0x0f;
+
+				//Q-Byte
+				b = (uint8_t)(pIn[2*i +1] / 64 + 127);	//Q-data
+				// High order nibble
+				byte b3 = b & 0xf0;
+
+				byte b4 = b2 | b3;
+				buf[i] = b4;
+			}
+		}
+
+		pthread_mutex_lock(&ll_mutex);
+
+		if (ls_buffer == NULL) {
+			ls_buffer = le_buffer = rpt;
+		} else {
+			le_buffer->next = rpt;
+			le_buffer = rpt;
+		}
+
+		global_numq++;
+
+		if (global_numq > llbuf_num) {
+			struct llist *curelem;
+			curelem = ls_buffer;
+			ls_buffer = ls_buffer->next;
+			if (ls_buffer == NULL) le_buffer = NULL;
+			global_numq--;
+			free(curelem->data);
+			free(curelem);
+		}
+
+		pthread_cond_signal(&cond);
+		pthread_mutex_unlock(&ll_mutex);
+	}
+
+	// Drop all queued buffers (e.g. after a sample rate switch). The worker
+	// thread may be sending an already-popped buffer; that one is not touched.
+	static void flush_buffers(void)
+	{
+		struct llist *curelem, *prev;
+
+		pthread_mutex_lock(&ll_mutex);
+		curelem = ls_buffer;
+		while (curelem != NULL) {
+			prev = curelem;
+			curelem = curelem->next;
+			free(prev->data);
+			free(prev);
+		}
+		ls_buffer = le_buffer = NULL;
+		global_numq = 0;
+		pthread_mutex_unlock(&ll_mutex);
+	}
+
+	// Resample one block of int16 I/Q samples (resample_ratio = out/in) and
+	// queue the result. Must be called with resample_mutex held.
+	static void resample_block(short *pIn, int in_frames)
+	{
+		static float *fin = NULL;
+		static int fin_cap = 0;		// in floats
+		static float *fout = NULL;
+		static int fout_cap = 0;	// out floats
+		static short *iq16 = NULL;
+		static int iq16_cap = 0;	// out int16 values
+		int in_len, out_cap, out_frames, i;
+		SRC_DATA data;
+
+		in_len = in_frames * 2;					// I and Q interleaved
+		// Headroom for the sinc filter's internal buffering: a single call may
+		// emit more frames than in_frames*ratio while it flushes accumulated
+		// samples. If the capacity is ever too small, src_process simply emits
+		// fewer frames now and holds the rest for the next call - no data loss.
+		out_cap = (int)(in_frames * resample_ratio) + 512;
+
+		if (in_len > fin_cap) {
+			fin = (float*) realloc(fin, (size_t)in_len * sizeof(float));
+			if (fin == NULL) return;
+			fin_cap = in_len;
+		}
+		if (out_cap * 2 > fout_cap) {
+			fout = (float*) realloc(fout, (size_t)out_cap * 2 * sizeof(float));
+			if (fout == NULL) return;
+			fout_cap = out_cap * 2;
+		}
+		if (out_cap * 2 > iq16_cap) {
+			iq16 = (short*) realloc(iq16, (size_t)out_cap * 2 * sizeof(short));
+			if (iq16 == NULL) return;
+			iq16_cap = out_cap * 2;
+		}
+
+		for (i = 0; i < in_len; i++)
+			fin[i] = (float)pIn[i] * (1.0f / 32768.0f);
+
+		data.data_in = fin;
+		data.input_frames = in_frames;
+		data.data_out = fout;
+		data.output_frames = out_cap;
+		data.src_ratio = resample_ratio;
+		data.end_of_input = 0;
+
+		if (src_process(src_state, &data) != 0) {
+			static int printed = 0;
+			if (!printed) {
+				printf("src_process() failed with error %d\n", src_error(src_state));
+				printed = 1;
+			}
+			return;
+		}
+
+		out_frames = (int)data.output_frames_gen;
+		if (out_frames <= 0)
+			return;
+
+		for (i = 0; i < out_frames * 2; i++) {
+			float f = fout[i] * 32767.0f;
+			if (f > 32767.0f) f = 32767.0f;
+			else if (f < -32768.0f) f = -32768.0f;
+			iq16[i] = (short)lrintf(f);
+		}
+
+		enqueue_iq(iq16, out_frames);
+	}
+
+	static int rx_callback(airspy_transfer_t* transfer)
+	{
+		short *pIn = (short *) (transfer->samples);
+
+		if (do_exit)
+			return 0;
+
+		pthread_mutex_lock(&resample_mutex);
+
+		if (src_state == NULL)
+			enqueue_iq(pIn, transfer->sample_count);	// pass-through
+		else
+			resample_block(pIn, transfer->sample_count);
+
+		pthread_mutex_unlock(&resample_mutex);
 
 		return 0;
 	}
@@ -467,10 +588,10 @@ extern "C" {
 		while (1) {
 
 			pthread_mutex_lock(&ll_mutex);
-			while (ls_buffer == NULL && do_exit == 0)
+			while (ls_buffer == NULL && do_exit == 0 && client_gone == 0)
 				pthread_cond_wait(&cond, &ll_mutex);
 
-			if (do_exit) {
+			if (do_exit || client_gone) {
 				pthread_mutex_unlock(&ll_mutex);
 				pthread_exit(0);
 			}
@@ -484,12 +605,12 @@ extern "C" {
 			index = 0;
 			while (bytesleft > 0) {
 				FD_ZERO(&writefds);
-				FD_SET(s, &writefds);
+				FD_SET(client_socket, &writefds);
 				tv.tv_sec = 1;
 				tv.tv_usec = 0;
-				r = select(s + 1, NULL, &writefds, NULL, &tv);
+				r = select(client_socket + 1, NULL, &writefds, NULL, &tv);
 				if (r) {
-					bytessent = send(s, &curelem->data[index], bytesleft, 0);
+					bytessent = send(client_socket, &curelem->data[index], bytesleft, 0);
 					bytesleft -= bytessent;
 					index += bytessent;
 
@@ -500,16 +621,15 @@ extern "C" {
 #else
 						printf("worker socket bye due to SOCKET_ERROR : %d\n", errno);
 #endif
-						sighandler(0);
+						client_gone = 1;
 						pthread_exit(NULL);
 					}
 				}
 
-				if (do_exit)
+				if (do_exit || client_gone)
 				{
 					printf("worker socket bye due to exit request\n");
 
-					sighandler(0);
 					pthread_exit(NULL);
 				}
 			}
@@ -568,8 +688,10 @@ extern "C" {
 		if (fs == 4096000)
 		{
 			r = airspy_set_samplerate(dev, fs);
-			if (r == AIRSPY_SUCCESS)
+			if (r == AIRSPY_SUCCESS) {
 				printf("Set sample rate %d succeeded\n", fs);
+				hw_rate = fs;
+			}
 			else
 				printf("Set sample rate %d failed with error %d\n", fs, r);
 			return r;
@@ -586,8 +708,10 @@ extern "C" {
 		}
 
 		r = airspy_set_samplerate(dev, i);
-		if (r == AIRSPY_SUCCESS)
+		if (r == AIRSPY_SUCCESS) {
 			printf("Set sample rate %d succeeded\n", supported_samplerates[i]);
+			hw_rate = supported_samplerates[i];
+		}
 		else
 			printf("Set sample rate %d failed with error %d\n", fs, r);
 		return r;
@@ -614,6 +738,102 @@ extern "C" {
 		return r;
 	}
 
+	// --- resampling support (-Q) -------------------------------------------
+
+	static int src_converter_type(void)
+	{
+		if (resample_quality == 0)
+			return SRC_SINC_BEST_QUALITY;
+		if (resample_quality == 1)
+			return SRC_SINC_MEDIUM_QUALITY;
+		return SRC_SINC_FASTEST;
+	}
+
+	// Handle a client SET_SAMPLE_RATE request in resampling mode: choose (or
+	// keep) the hardware rate, reconfigure the resampler and flush stale data.
+	// Runs in the command_worker thread; rx_callback may run concurrently.
+	static void resample_set_rate(uint32_t fs)
+	{
+		SRC_STATE *new_state = NULL;
+		SRC_STATE *old_state;
+		uint32_t want_hw;
+		double new_ratio;
+		int err = 0;
+		int r;
+
+		if (samp_rate != 0) {
+			// -s given: the hardware rate is fixed
+			want_hw = hw_rate;
+		} else {
+			want_hw = rate_select_pick(fs);
+			if (want_hw == 0) {
+				printf("sample rate %u not supported\n", fs);
+				return;
+			}
+		}
+
+		if (want_hw == hw_rate && fs == client_rate) {
+			if (verbose) printf("sample rate %u already configured\n", fs);
+			return;
+		}
+
+		if (fs > want_hw)
+			printf("warning: upsampling from %u to %u\n", want_hw, fs);
+
+		new_ratio = (double)fs / (double)want_hw;
+
+		// create the new resampler before touching anything else, so a failure
+		// leaves the current configuration intact
+		if (new_ratio != 1.0) {
+			new_state = src_new(src_converter_type(), 2, &err);
+			if (new_state == NULL) {
+				printf("resampler creation failed with error %d\n", err);
+				return;
+			}
+		}
+
+		// switch the hardware rate if needed: a brief stop of the stream
+		if (want_hw != hw_rate) {
+			fprintf(stderr, "switching hw sample rate %u -> %u\n", hw_rate, want_hw);
+
+			r = airspy_stop_rx(dev);
+			if (r != AIRSPY_SUCCESS)
+				printf("airspy_stop_rx() failed: %d\n", r);
+
+			r = set_samplerate(want_hw);
+			if (r != AIRSPY_SUCCESS) {
+				printf("hw sample rate switch to %u failed, staying at %u\n", want_hw, hw_rate);
+				airspy_start_rx(dev, rx_callback, NULL);
+				src_delete(new_state);
+				return;
+			}
+
+			r = airspy_start_rx(dev, rx_callback, NULL);
+			if (r != AIRSPY_SUCCESS)
+				printf("airspy_start_rx() failed: %d\n", r);
+		}
+
+		// atomic swap of resampler + ratio
+		pthread_mutex_lock(&resample_mutex);
+		old_state = src_state;
+		src_state = new_state;		// NULL means pass-through (ratio 1:1)
+		resample_ratio = new_ratio;
+		client_rate = fs;
+		pthread_mutex_unlock(&resample_mutex);
+
+		if (old_state != NULL)
+			src_delete(old_state);
+
+		// drop data buffered at the old rate
+		flush_buffers();
+
+		if (verbose)
+			printf("resampling %u -> %u (ratio %.6f, quality %d)\n",
+				hw_rate, fs, new_ratio, resample_quality);
+	}
+
+	// --- end resampling support ---------------------------------------------
+
 	static void *command_worker(void *arg)
 	{
 		int left, received = 0;
@@ -627,17 +847,38 @@ extern "C" {
 			left = sizeof(cmd);
 			while (left > 0) {
 				FD_ZERO(&readfds);
-				FD_SET(s, &readfds);
+				FD_SET(client_socket, &readfds);
 				tv.tv_sec = 1;
 				tv.tv_usec = 0;
-				r = select(s + 1, &readfds, NULL, NULL, &tv);
+				r = select(client_socket + 1, &readfds, NULL, NULL, &tv);
 				if (r) {
-					received = recv(s, (char*)&cmd + (sizeof(cmd) - left), left, 0);
+					received = recv(client_socket, (char*)&cmd + (sizeof(cmd) - left), left, 0);
+					if (verbose >= 2) printf("DBG cmd recv %d bytes (left %d)\n", received, left);
+					if (received == SOCKET_ERROR) {
+#ifdef _WIN32
+						printf("comm socket error : %d\n", WSAGetLastError());
+#else
+						printf("comm socket error : %d\n", errno);
+#endif
+						client_gone = 1;
+						pthread_cond_signal(&cond);	// wake tcp_worker if it is waiting
+						pthread_exit(NULL);
+					}
+					if (received == 0) {
+						// client closed the connection (EOF). Must break the
+						// loop explicitly: left would never shrink and we
+						// would spin forever on the EOF.
+						printf("comm recv bye (client closed)\n");
+						client_gone = 1;
+						pthread_cond_signal(&cond);
+						pthread_exit(NULL);
+					}
 					left -= received;
 				}
-				if (received == SOCKET_ERROR || do_exit) {
+				if (do_exit || client_gone) {
 					printf("comm recv bye\n");
-					sighandler(0);
+					client_gone = 1;
+					pthread_cond_signal(&cond);
 					pthread_exit(NULL);
 				}
 			}
@@ -650,7 +891,10 @@ extern "C" {
 				break;
 			case SET_SAMPLE_RATE://0x02
 				if (verbose) printf("set sample rate : %d\n", ntohl(cmd.param));
-				set_samplerate(ntohl(cmd.param));
+				if (resample_quality >= 0)
+					resample_set_rate(ntohl(cmd.param));
+				else
+					set_samplerate(ntohl(cmd.param));
 				break;
 			case SET_GAIN_MODE://0x03
 				if (verbose) printf("set gain mode %d : not implemented \n", ntohl(cmd.param));
@@ -765,28 +1009,20 @@ extern "C" {
 			return r;
 		}
 
-		if (samp_rate == 0) {
-			samp_rate = supported_samplerates[0];
-		}
+		// candidate hardware rates for resampling mode (supported + 4096000)
+		rate_select_build(supported_samplerates, fscount);
 
-		if (verbose) fprintf(stderr, "setting starting samplerate to: %d\n", samp_rate);
+		// -s given: use it as the (fixed) hardware rate; otherwise the first
+		// supported rate. In resampling mode the rate is re-picked per client
+		// request in resample_set_rate().
+		{
+			uint32_t rate = samp_rate ? samp_rate : supported_samplerates[0];
 
-		if (samp_rate == 4096000) {
-			r = (enum airspy_error) airspy_set_samplerate(dev, samp_rate);
+			if (verbose) fprintf(stderr, "setting starting samplerate to: %u\n", rate);
+
+			r = set_samplerate(rate);
 			if (r != AIRSPY_SUCCESS) {
 				fprintf(stderr, "set_samplerate() failed: %s (%d)\n", airspy_error_name((enum airspy_error)r), r);
-				return r;
-			}
-		} else if (samp_rate) {
-			r = (enum airspy_error) set_samplerate(samp_rate);
-			if (r != AIRSPY_SUCCESS) {
-				fprintf(stderr, "set_samplerate() failed: %s (%d)\n", airspy_error_name((enum airspy_error)r), r);
-				return r;
-			}
-		} else {
-			r = airspy_set_samplerate(dev, fscount - 1);
-			if (r != AIRSPY_SUCCESS) {
-				fprintf(stderr, "airspy_set_samplerate() failed: %s (%d)\n", airspy_error_name((enum airspy_error)r), r);
 				return r;
 			}
 		}
@@ -869,7 +1105,7 @@ extern "C" {
 
 		printf("Airspy library version %d.%d.%d\n\n", libversion.major_version, libversion.minor_version, libversion.revision);
 
-		while ((opt = getopt(argc, argv, "a:p:f:g:s:b:n:d:P:TD:W:vAr")) != -1) {
+		while ((opt = getopt(argc, argv, "a:p:f:g:s:b:n:d:P:TD:W:vArQ:")) != -1) {
 			switch (opt)
 			{
 			case 'a':
@@ -910,13 +1146,22 @@ extern "C" {
 				BitWidth = atoi(optarg);
 				break;
 			case 'v':
-				verbose = 1;
+				verbose++;
 				break;
 			case 'A':
 				identity = 1;
 				break;
 			case 'r':
 				release_when_idle = 1;
+				break;
+			case 'Q':
+				resample_quality = atoi(optarg);
+				if (resample_quality < 0 || resample_quality > 2) {
+					fprintf(stderr, "invalid resampling quality %d (use 0, 1 or 2)\n", resample_quality);
+					usage();
+				}
+				printf("Resampling enabled: SINC %s quality.\n",
+					resample_quality == 0 ? "best" : (resample_quality == 1 ? "medium" : "fastest"));
 				break;
 			default:
 				usage();
@@ -946,9 +1191,10 @@ extern "C" {
 				return -1;
 			}
 
-			if (samp_rate == 0) {
-				samp_rate = supported_samplerates[0];
-			}
+			// Note: samp_rate is deliberately left at 0 unless -s was given.
+			// setup_device() falls back to supported_samplerates[0] on its own,
+			// and resample_set_rate() must see samp_rate == 0 to do its
+			// per-client hardware rate selection in -Q mode.
 
 			airspy_close(dev);
 			dev = NULL;
@@ -997,6 +1243,7 @@ extern "C" {
 		pthread_mutex_init(&exit_cond_lock, NULL);
 		pthread_mutex_init(&ll_mutex, NULL);
 		pthread_mutex_init(&dev_mutex, NULL);
+		pthread_mutex_init(&resample_mutex, NULL);
 		pthread_mutex_init(&exit_cond_lock, NULL);
 		pthread_cond_init(&cond, NULL);
 		pthread_cond_init(&exit_cond, NULL);
@@ -1044,13 +1291,13 @@ extern "C" {
 				}
 				else if (r) {
 					rlen = sizeof(remote);
-					s = accept(listensocket, (struct sockaddr *)&remote, &rlen);
+					client_socket = accept(listensocket, (struct sockaddr *)&remote, &rlen);
 					break;
 				}
 			}
 
-			setsockopt(s, SOL_SOCKET, SO_LINGER, (char *)&ling, sizeof(ling));
-			//r=5;setsockopt(s, SOL_SOCKET, SO_PRIORITY, (char *)&r, sizeof(int));
+			setsockopt(client_socket, SOL_SOCKET, SO_LINGER, (char *)&ling, sizeof(ling));
+			//r=5;setsockopt(client_socket, SOL_SOCKET, SO_PRIORITY, (char *)&r, sizeof(int));
 
 			printf("client accepted!\n");
 
@@ -1069,7 +1316,7 @@ extern "C" {
 						dev = NULL;
 					}
 					fprintf(stderr, "device (re)open failed: %s (%d)\n", airspy_error_name((enum airspy_error)r), r);
-					closesocket(s);
+					closesocket(client_socket);
 					continue;
 				}
 
@@ -1091,11 +1338,13 @@ extern "C" {
 
 			dongle_info.tuner_gain_count = htonl(AIRSPY_VGA_GAIN_STEPS);
 
-			r = send(s, (const char *)&dongle_info, sizeof(dongle_info), 0);
+			r = send(client_socket, (const char *)&dongle_info, sizeof(dongle_info), 0);
 			if (sizeof(dongle_info) != r) {
 				printf("failed to send dongle information\n");
 				break;
 			}
+
+			client_gone = 0;	// fresh session for this client
 
 			pthread_attr_init(&attr);
 			pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_JOINABLE);
@@ -1113,7 +1362,7 @@ extern "C" {
 			pthread_join(tcp_worker_thread, &status);
 			pthread_join(command_thread, &status);
 
-			closesocket(s);
+			closesocket(client_socket);
 
 			fprintf(stderr, "stop rx\n");
 
@@ -1139,9 +1388,22 @@ extern "C" {
 				airspy_close(dev);
 				dev = NULL;
 				airspy_dev_unlock();
+
+				// reset the resampler: the next client configures it again
+				pthread_mutex_lock(&resample_mutex);
+				if (src_state != NULL) {
+					src_delete(src_state);
+					src_state = NULL;
+				}
+				resample_ratio = 1.0;
+				client_rate = 0;
+				pthread_mutex_unlock(&resample_mutex);
 			}
 
-			do_exit = 0;
+			// Note: do_exit is deliberately NOT reset here. It is only ever
+			// set by the signal handler, and a signal that arrived during
+			// this session's teardown must still shut the server down on
+			// the next trip through the accept loop.
 		}
 
 	out:
@@ -1149,7 +1411,7 @@ extern "C" {
 			airspy_close(dev);
 		airspy_exit();
 		closesocket(listensocket);
-		closesocket(s);
+		closesocket(client_socket);
 #ifdef _WIN32
 	WSACleanup();
 #endif
