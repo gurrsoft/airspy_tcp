@@ -75,7 +75,9 @@ enum RTL_TCP_COMMANDS {
 };
 typedef struct
 {
-	struct airspy_device *dev;
+	struct airspy_device **pdev;	// pointer to the global device pointer: it may
+									// become NULL (released) or change (reopened)
+									// while this thread is running
 	SOCKET port;
 	int wait;
 	char *addr;
@@ -83,6 +85,11 @@ typedef struct
 }
 ctrl_thread_data_t;
 void *ctrl_thread_fn(void *arg);
+
+/* Guards opening/closing/reopening the airspy device against concurrent
+ * use (e.g. tuner register reads from the control thread). */
+void airspy_dev_lock(void);
+void airspy_dev_unlock(void);
 
 int airspy_get_tuner_register(struct airspy_device *dev, unsigned char* data, int len);
 int main(int argc, char *const * argv);

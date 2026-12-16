@@ -93,7 +93,7 @@ void *ctrl_thread_fn(void *arg)
 
 	ctrl_thread_data_t *data = (ctrl_thread_data_t *)arg;
 
-	struct airspy_device *dev = (struct airspy_device*)data->dev;
+	struct airspy_device **pdev = (struct airspy_device **)data->pdev;
 	int port = data->port;
 	int wait = data->wait;
 	char *addr = data->addr;
@@ -155,10 +155,33 @@ void *ctrl_thread_fn(void *arg)
 		setsockopt(controlSocket, SOL_SOCKET, SO_LINGER, (char *)&ling, sizeof(ling));
 
 		printf("Control client accepted!\n");
+
+		/* The device may be released (no client on the main port): reject */
+		if (*pdev == NULL) {
+			printf("Control client rejected, device not open\n");
+			closesocket(controlSocket);
+			continue;
+		}
+
 		usleep(5000000);
 
 		while (1) {
-			int result = airspy_get_tuner_register(dev, reg_values, NUM_I2C_REGISTERS);
+			struct airspy_device *dev;
+			int result;
+
+			airspy_dev_lock();
+			dev = *pdev;
+
+			/* Device released in the meantime: disconnect this client */
+			if (dev == NULL) {
+				airspy_dev_unlock();
+				printf("Control client disconnected, device released\n");
+				break;
+			}
+
+			result = airspy_get_tuner_register(dev, reg_values, NUM_I2C_REGISTERS);
+			airspy_dev_unlock();
+
 			memset(txbuf, 0, TX_BUF_LEN);
 			if (result)
 				goto sleep;

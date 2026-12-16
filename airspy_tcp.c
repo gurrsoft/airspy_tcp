@@ -155,6 +155,11 @@ extern "C" {
 	} dongle_info_t;
 
 	static struct airspy_device* dev = NULL;
+	static pthread_mutex_t dev_mutex;
+
+	void airspy_dev_lock(void) { pthread_mutex_lock(&dev_mutex); }
+	void airspy_dev_unlock(void) { pthread_mutex_unlock(&dev_mutex); }
+
 	static uint32_t fscount, *supported_samplerates;
 	static int verbose = 0;
 	static int identity = 0;
@@ -166,6 +171,9 @@ extern "C" {
 
 	static int enable_biastee = 0;
 	static int global_numq = 0;
+	static int release_when_idle = 0;	// -r: close the device when no clients are connected
+	static uint32_t frequency = 100000000;	// starting frequency [Hz], applied on every (re)open
+	static uint32_t samp_rate = 0;			// starting sample rate [Hz], 0 = first supported rate
 
 	static struct llist *ls_buffer = NULL;
 	static struct llist *le_buffer = NULL;
@@ -189,6 +197,7 @@ extern "C" {
 			//"\t[-D g digital shift (default : 1) ]\n"
 			"\t[-W sample width 0=4bit, 1=8bit, 2=16bit (default: 1)]\n"
 			"\t[-A use alternate identity Airspy in protocol header (default: RTL-SDR)]\n"
+			"\t[-r release the device when no clients are connected (reopen on each client) ]\n"
 			"\t[-v Verbose ]\n");
 		exit(1);
 	}
@@ -714,13 +723,104 @@ extern "C" {
 
 
 
+	/**
+	 * Read the sample rates supported by the already-opened device.
+	 * The supported_samplerates buffer is allocated on first call and reused.
+	 */
+	static int read_samplerates(void)
+	{
+		int r;
+
+		r = airspy_get_samplerates(dev, &fscount, 0);
+		if (r != AIRSPY_SUCCESS)
+			return r;
+
+		// one more due to the undocumented 4096000
+		if (supported_samplerates == NULL)
+			supported_samplerates = (uint32_t *)malloc((fscount) * sizeof(uint32_t));
+
+		r = airspy_get_samplerates(dev, supported_samplerates, fscount);
+		return r;
+	}
+
+	/**
+	 * Configure an already-opened device: sample type, packing, starting
+	 * sample rate, frequency, bias-tee and AGC.
+	 */
+	static int setup_device(void)
+	{
+		int r;
+
+		r = airspy_set_sample_type(dev, AIRSPY_SAMPLE_INT16_IQ);
+		if (r != AIRSPY_SUCCESS) {
+			fprintf(stderr, "airspy_set_sample_type() failed: %s (%d)\n", airspy_error_name((enum airspy_error)r), r);
+			return r;
+		}
+
+		airspy_set_packing(dev, 1);
+
+		r = read_samplerates();
+		if (r != AIRSPY_SUCCESS) {
+			fprintf(stderr, "airspy_get_sample_rate() failed: %s (%d)\n", airspy_error_name((enum airspy_error)r), r);
+			return r;
+		}
+
+		if (samp_rate == 0) {
+			samp_rate = supported_samplerates[0];
+		}
+
+		if (verbose) fprintf(stderr, "setting starting samplerate to: %d\n", samp_rate);
+
+		if (samp_rate == 4096000) {
+			r = (enum airspy_error) airspy_set_samplerate(dev, samp_rate);
+			if (r != AIRSPY_SUCCESS) {
+				fprintf(stderr, "set_samplerate() failed: %s (%d)\n", airspy_error_name((enum airspy_error)r), r);
+				return r;
+			}
+		} else if (samp_rate) {
+			r = (enum airspy_error) set_samplerate(samp_rate);
+			if (r != AIRSPY_SUCCESS) {
+				fprintf(stderr, "set_samplerate() failed: %s (%d)\n", airspy_error_name((enum airspy_error)r), r);
+				return r;
+			}
+		} else {
+			r = airspy_set_samplerate(dev, fscount - 1);
+			if (r != AIRSPY_SUCCESS) {
+				fprintf(stderr, "airspy_set_samplerate() failed: %s (%d)\n", airspy_error_name((enum airspy_error)r), r);
+				return r;
+			}
+		}
+
+		/* Set the frequency */
+		r = set_freq(frequency);
+		frequencyHz = frequency;
+
+		if (r != AIRSPY_SUCCESS) {
+			fprintf(stderr, "airspy_set_freq() failed: %s (%d)\n", airspy_error_name((enum airspy_error)r), r);
+			return r;
+		}
+
+		r = airspy_set_rf_bias(dev, enable_biastee);
+		if (r != AIRSPY_SUCCESS) {
+			fprintf(stderr, "airspy_set_rf_bias() failed: %s (%d)\n", airspy_error_name((enum airspy_error)r), r);
+			return r;
+		}
+
+		r = set_agc(1);
+		if (r != AIRSPY_SUCCESS) {
+			fprintf(stderr, "set_agc() failed: %s (%d)\n", airspy_error_name((enum airspy_error)r), r);
+			return r;
+		}
+
+		return AIRSPY_SUCCESS;
+	}
+
+
 	int main(int argc, char *const * argv)
 	{
 		int r, opt; //i;
-		enum airspy_error rr = AIRSPY_SUCCESS;
 		char* addr = "127.0.0.1";
 		int port = 1234;
-		uint32_t frequency = 100000000, samp_rate = 0;
 		struct sockaddr_in local, remote;
 		int gain = 0;
 		struct llist *curelem, *prev;
@@ -769,7 +869,7 @@ extern "C" {
 
 		printf("Airspy library version %d.%d.%d\n\n", libversion.major_version, libversion.minor_version, libversion.revision);
 
-		while ((opt = getopt(argc, argv, "a:p:f:g:s:b:n:d:P:TD:W:A:v")) != -1) {
+		while ((opt = getopt(argc, argv, "a:p:f:g:s:b:n:d:P:TD:W:vAr")) != -1) {
 			switch (opt)
 			{
 			case 'a':
@@ -815,6 +915,9 @@ extern "C" {
 			case 'A':
 				identity = 1;
 				break;
+			case 'r':
+				release_when_idle = 1;
+				break;
 			default:
 				usage();
 				break;
@@ -826,82 +929,38 @@ extern "C" {
 
 		r = airspy_open(&dev);
 		if (r != AIRSPY_SUCCESS) {
-			fprintf(stderr, "airspy_open() failed: %s (%d)\n", airspy_error_name(rr), r);
+			fprintf(stderr, "airspy_open() failed: %s (%d)\n", airspy_error_name((enum airspy_error)r), r);
 			airspy_exit();
 			return -1;
 		}
 
-		r = airspy_set_sample_type(dev, AIRSPY_SAMPLE_INT16_IQ);
-		if (r != AIRSPY_SUCCESS) {
-			fprintf(stderr, "airspy_set_sample_type() failed: %s (%d)\n", airspy_error_name(rr), r);
-			airspy_close(dev);
-			airspy_exit();
-			return -1;
-		}
-
-		airspy_set_packing(dev, 1);
-
-		r = airspy_get_samplerates(dev, &fscount, 0);
-		if (r != AIRSPY_SUCCESS) {
-			fprintf(stderr, "airspy_get_sample_rate() failed: %s (%d)\n", airspy_error_name(rr), r);
-			airspy_close(dev);
-			airspy_exit();
-			return -1;
-		}
-
-		// one more due to the undocumented 4096000
-		supported_samplerates = (uint32_t *)malloc((fscount) * sizeof(uint32_t));
-		r = airspy_get_samplerates(dev, supported_samplerates, fscount);
-		if (r != AIRSPY_SUCCESS) {
-			fprintf(stderr, "airspy_get_sample_rate() failed: %s (%d)\n", airspy_error_name(rr), r);
-			airspy_close(dev);
-			airspy_exit();
-			return -1;
-		}
-
-		if (samp_rate == 0) {
-			samp_rate = supported_samplerates[0];
-		}
-
-		if (verbose) fprintf(stderr, "setting starting samplerate to: %d\n", samp_rate);
-
-		if (samp_rate == 4096000) {
-			rr = (enum airspy_error) airspy_set_samplerate(dev, samp_rate);
-			if (rr != AIRSPY_SUCCESS) {
-
-				fprintf(stderr, "set_samplerate() failed: %s (%d)\n", airspy_error_name(rr), rr);
-				airspy_close(dev);
-				airspy_exit();
-				return -1;
-			}
-		} else if (samp_rate) {
-			rr = (enum airspy_error) set_samplerate(samp_rate);
-			if (rr != AIRSPY_SUCCESS) {
-
-				fprintf(stderr, "set_samplerate() failed: %s (%d)\n", airspy_error_name(rr), rr);
-				airspy_close(dev);
-				airspy_exit();
-				return -1;
-			}
-		} else {
-			r = airspy_set_samplerate(dev, fscount - 1);
+		if (release_when_idle) {
+			/* Open the device only to check it and read out the supported
+			   sample rates, then release it until a client connects */
+			r = read_samplerates();
 			if (r != AIRSPY_SUCCESS) {
-				fprintf(stderr, "airspy_set_samplerate() failed: %s (%d)\n", airspy_error_name(rr), r);
+				fprintf(stderr, "airspy_get_sample_rate() failed: %s (%d)\n", airspy_error_name((enum airspy_error)r), r);
+				airspy_close(dev);
+				dev = NULL;
+				airspy_exit();
+				return -1;
+			}
+
+			if (samp_rate == 0) {
+				samp_rate = supported_samplerates[0];
+			}
+
+			airspy_close(dev);
+			dev = NULL;
+
+			fprintf(stderr, "Device released, will be reopened on client connection\n");
+		} else {
+			r = setup_device();
+			if (r != AIRSPY_SUCCESS) {
 				airspy_close(dev);
 				airspy_exit();
 				return -1;
 			}
-		}
-
-		/* Set the frequency */
-		r = set_freq(frequency);
-		frequencyHz = frequency;
-
-		if (r != AIRSPY_SUCCESS) {
-			fprintf(stderr, "airspy_set_freq() failed: %s (%d)\n", airspy_error_name(rr), r);
-			airspy_close(dev);
-			airspy_exit();
-			return -1;
 		}
 
 //		if (0 == gain) {
@@ -922,22 +981,6 @@ extern "C" {
 //			if (verbose) fprintf(stderr, "Tuner gain set to %f dB.\n", gain / 10.0);
 //		}
 
-		r = airspy_set_rf_bias(dev, enable_biastee);
-		if (r != AIRSPY_SUCCESS) {
-			fprintf(stderr, "airspy_set_rf_bias() failed: %s (%d)\n", airspy_error_name(rr), r);
-			airspy_close(dev);
-			airspy_exit();
-			return -1;
-		}
-
-		set_agc(1);
-		if (r != AIRSPY_SUCCESS) {
-			fprintf(stderr, "set_agc() failed: %s (%d)\n", airspy_error_name(rr), r);
-			airspy_close(dev);
-			airspy_exit();
-			return -1;
-		}
-
 #ifndef _WIN32
 		sigact.sa_handler = sighandler;
 		sigemptyset(&sigact.sa_mask);
@@ -953,12 +996,14 @@ extern "C" {
 
 		pthread_mutex_init(&exit_cond_lock, NULL);
 		pthread_mutex_init(&ll_mutex, NULL);
+		pthread_mutex_init(&dev_mutex, NULL);
 		pthread_mutex_init(&exit_cond_lock, NULL);
 		pthread_cond_init(&cond, NULL);
 		pthread_cond_init(&exit_cond, NULL);
 
-		// currently not used.
-		ctrl_thread_data_t ctrldata = { dev, port + 1, 500000, addr, &do_exit_thrd_ctrl };
+		// periodically reading the tuner register values; the thread follows the
+		// global device pointer, which may be NULL while the device is released.
+		ctrl_thread_data_t ctrldata = { &dev, port + 1, 500000, addr, &do_exit_thrd_ctrl };
 		pthread_create(&thread_ctrl, NULL, &ctrl_thread_fn, (void *)(&ctrldata));
 
 		memset(&local, 0, sizeof(local));
@@ -1009,6 +1054,29 @@ extern "C" {
 
 			printf("client accepted!\n");
 
+			if (dev == NULL) {
+				/* release_when_idle mode: device was released, (re)open and
+				   configure it for this client. Never touch an open device. */
+				airspy_dev_lock();
+				r = airspy_open(&dev);
+				if (r == AIRSPY_SUCCESS)
+					r = setup_device();
+
+				if (r != AIRSPY_SUCCESS) {
+					airspy_dev_unlock();
+					if (dev != NULL) {
+						airspy_close(dev);
+						dev = NULL;
+					}
+					fprintf(stderr, "device (re)open failed: %s (%d)\n", airspy_error_name((enum airspy_error)r), r);
+					closesocket(s);
+					continue;
+				}
+
+				started = 0;	// fresh session: read all tuner registers again
+				airspy_dev_unlock();
+			}
+
 			if (identity == 0) {
 				memset(&dongle_info, 0, sizeof(dongle_info));
 				memcpy(&dongle_info.magic, "RTL0", 4);
@@ -1038,7 +1106,7 @@ extern "C" {
 			fprintf(stderr, "start rx\n");
 			r = airspy_start_rx(dev, rx_callback, NULL);
 			if (r != AIRSPY_SUCCESS) {
-				fprintf(stderr, "airspy_start_rx() failed: %s (%d)\n", airspy_error_name(rr), r);
+				fprintf(stderr, "airspy_start_rx() failed: %s (%d)\n", airspy_error_name((enum airspy_error)r), r);
 				break;
 			}
 
@@ -1051,7 +1119,7 @@ extern "C" {
 
 			r = airspy_stop_rx(dev);
 			if (r != AIRSPY_SUCCESS) {
-				fprintf(stderr, "airspy_stop_rx() failed: %s (%d)\n", airspy_error_name(rr), r);
+				fprintf(stderr, "airspy_stop_rx() failed: %s (%d)\n", airspy_error_name((enum airspy_error)r), r);
 				break;
 			}
 
@@ -1065,11 +1133,20 @@ extern "C" {
 			ls_buffer = le_buffer = NULL;
 			global_numq = 0;
 
+			if (release_when_idle && dev != NULL) {
+				airspy_dev_lock();
+				fprintf(stderr, "No clients connected, releasing device\n");
+				airspy_close(dev);
+				dev = NULL;
+				airspy_dev_unlock();
+			}
+
 			do_exit = 0;
 		}
 
 	out:
-		airspy_close(dev);
+		if (dev != NULL)
+			airspy_close(dev);
 		airspy_exit();
 		closesocket(listensocket);
 		closesocket(s);
