@@ -2,6 +2,7 @@
 
 # compiled binary
 airspy_tcp
+test_pick_hw_rate
 
 # local temp copies
 *.c_
