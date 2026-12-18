@@ -54,10 +54,10 @@
 #include <libusb.h>
 //#include "convenience/convenience.h"
 
-#include <samplerate.h>
 #include <libairspy/airspy.h>
 #include "airspy_tcp.h"
 #include "rate_select.h"
+#include "iq_resample.h"
 #include "version.h"
 
 #ifdef _WIN32
@@ -179,12 +179,12 @@ extern "C" {
 	static uint32_t samp_rate = 0;			// -s: fixed hardware sample rate [Hz], 0 = not given
 
 	// resampling (-Q)
-	static int resample_quality = -1;	// -1: disabled; 0/1/2: libsamplerate SINC quality
-	static SRC_STATE *src_state = NULL;	// NULL: pass-through, no resampling active
+	static int resample_quality = -1;	// -1: disabled; 0..3: quality level (iq_quality_t)
+	static iq_resampler *rs_state = NULL;	// NULL: pass-through, no resampling active
 	static double resample_ratio = 1.0;	// client rate / hw rate
 	static uint32_t client_rate = 0;	// rate currently requested by the client
 	static uint32_t hw_rate = 0;		// hardware sample rate actually programmed
-	static pthread_mutex_t resample_mutex;	// guards src_state/resample_ratio against rate switches
+	static pthread_mutex_t resample_mutex;	// guards rs_state/resample_ratio against rate switches
 
 	static struct llist *ls_buffer = NULL;
 	static struct llist *le_buffer = NULL;
@@ -218,7 +218,7 @@ extern "C" {
 			"\t[-W sample width 0=4bit, 1=8bit, 2=16bit (default: 1)]\n"
 			"\t[-A use alternate identity Airspy in protocol header (default: RTL-SDR)]\n"
 			"\t[-r release the device when no clients are connected (reopen on each client) ]\n"
-			"\t[-Q resampling quality 0=best, 1=medium, 2=fastest (enables resampling; -s becomes optional) ]\n"
+			"\t[-Q resampling quality 0=best, 1=high, 2=low, 3=fastest (enables resampling; -s becomes optional) ]\n"
 			"\t[-v Verbose (repeat for debug traces: -v -v) ]\n");
 		exit(1);
 	}
@@ -486,73 +486,26 @@ extern "C" {
 		pthread_mutex_unlock(&ll_mutex);
 	}
 
-	// Resample one block of int16 I/Q samples (resample_ratio = out/in) and
-	// queue the result. Must be called with resample_mutex held.
+	// Resample one block of int16 I/Q samples and queue the result. The
+	// pipeline itself lives in iq_resample.c (shared with the benchmarks);
+	// this is just the enqueue_iq() hand-off. Must be called with
+	// resample_mutex held.
 	static void resample_block(short *pIn, int in_frames)
 	{
-		static float *fin = NULL;
-		static int fin_cap = 0;		// in floats
-		static float *fout = NULL;
-		static int fout_cap = 0;	// out floats
 		static short *iq16 = NULL;
 		static int iq16_cap = 0;	// out int16 values
-		int in_len, out_cap, out_frames, i;
-		SRC_DATA data;
+		int out_cap, out_frames;
 
-		in_len = in_frames * 2;					// I and Q interleaved
-		// Headroom for the sinc filter's internal buffering: a single call may
-		// emit more frames than in_frames*ratio while it flushes accumulated
-		// samples. If the capacity is ever too small, src_process simply emits
-		// fewer frames now and holds the rest for the next call - no data loss.
-		out_cap = (int)(in_frames * resample_ratio) + 512;
-
-		if (in_len > fin_cap) {
-			fin = (float*) realloc(fin, (size_t)in_len * sizeof(float));
-			if (fin == NULL) return;
-			fin_cap = in_len;
-		}
-		if (out_cap * 2 > fout_cap) {
-			fout = (float*) realloc(fout, (size_t)out_cap * 2 * sizeof(float));
-			if (fout == NULL) return;
-			fout_cap = out_cap * 2;
-		}
+		out_cap = iq_resample_out_capacity(rs_state, in_frames);
 		if (out_cap * 2 > iq16_cap) {
 			iq16 = (short*) realloc(iq16, (size_t)out_cap * 2 * sizeof(short));
 			if (iq16 == NULL) return;
 			iq16_cap = out_cap * 2;
 		}
 
-		for (i = 0; i < in_len; i++)
-			fin[i] = (float)pIn[i] * (1.0f / 32768.0f);
-
-		data.data_in = fin;
-		data.input_frames = in_frames;
-		data.data_out = fout;
-		data.output_frames = out_cap;
-		data.src_ratio = resample_ratio;
-		data.end_of_input = 0;
-
-		if (src_process(src_state, &data) != 0) {
-			static int printed = 0;
-			if (!printed) {
-				printf("src_process() failed with error %d\n", src_error(src_state));
-				printed = 1;
-			}
-			return;
-		}
-
-		out_frames = (int)data.output_frames_gen;
-		if (out_frames <= 0)
-			return;
-
-		for (i = 0; i < out_frames * 2; i++) {
-			float f = fout[i] * 32767.0f;
-			if (f > 32767.0f) f = 32767.0f;
-			else if (f < -32768.0f) f = -32768.0f;
-			iq16[i] = (short)lrintf(f);
-		}
-
-		enqueue_iq(iq16, out_frames);
+		out_frames = iq_resample_process(rs_state, pIn, in_frames, iq16, out_cap);
+		if (out_frames > 0)
+			enqueue_iq(iq16, out_frames);
 	}
 
 	static int rx_callback(airspy_transfer_t* transfer)
@@ -564,7 +517,7 @@ extern "C" {
 
 		pthread_mutex_lock(&resample_mutex);
 
-		if (src_state == NULL)
+		if (rs_state == NULL)
 			enqueue_iq(pIn, transfer->sample_count);	// pass-through
 		else
 			resample_block(pIn, transfer->sample_count);
@@ -740,25 +693,15 @@ extern "C" {
 
 	// --- resampling support (-Q) -------------------------------------------
 
-	static int src_converter_type(void)
-	{
-		if (resample_quality == 0)
-			return SRC_SINC_BEST_QUALITY;
-		if (resample_quality == 1)
-			return SRC_SINC_MEDIUM_QUALITY;
-		return SRC_SINC_FASTEST;
-	}
-
 	// Handle a client SET_SAMPLE_RATE request in resampling mode: choose (or
 	// keep) the hardware rate, reconfigure the resampler and flush stale data.
 	// Runs in the command_worker thread; rx_callback may run concurrently.
 	static void resample_set_rate(uint32_t fs)
 	{
-		SRC_STATE *new_state = NULL;
-		SRC_STATE *old_state;
+		iq_resampler *new_state = NULL;
+		iq_resampler *old_state;
 		uint32_t want_hw;
 		double new_ratio;
-		int err = 0;
 		int r;
 
 		if (samp_rate != 0) {
@@ -785,9 +728,10 @@ extern "C" {
 		// create the new resampler before touching anything else, so a failure
 		// leaves the current configuration intact
 		if (new_ratio != 1.0) {
-			new_state = src_new(src_converter_type(), 2, &err);
+			new_state = iq_resample_create(want_hw, fs,
+						       (iq_quality_t) resample_quality);
 			if (new_state == NULL) {
-				printf("resampler creation failed with error %d\n", err);
+				printf("resampler creation failed\n");
 				return;
 			}
 		}
@@ -804,7 +748,7 @@ extern "C" {
 			if (r != AIRSPY_SUCCESS) {
 				printf("hw sample rate switch to %u failed, staying at %u\n", want_hw, hw_rate);
 				airspy_start_rx(dev, rx_callback, NULL);
-				src_delete(new_state);
+				iq_resample_destroy(new_state);
 				return;
 			}
 
@@ -815,14 +759,13 @@ extern "C" {
 
 		// atomic swap of resampler + ratio
 		pthread_mutex_lock(&resample_mutex);
-		old_state = src_state;
-		src_state = new_state;		// NULL means pass-through (ratio 1:1)
+		old_state = rs_state;
+		rs_state = new_state;		// NULL means pass-through (ratio 1:1)
 		resample_ratio = new_ratio;
 		client_rate = fs;
 		pthread_mutex_unlock(&resample_mutex);
 
-		if (old_state != NULL)
-			src_delete(old_state);
+		iq_resample_destroy(old_state);	// NULL is a no-op
 
 		// drop data buffered at the old rate
 		flush_buffers();
@@ -1156,12 +1099,15 @@ extern "C" {
 				break;
 			case 'Q':
 				resample_quality = atoi(optarg);
-				if (resample_quality < 0 || resample_quality > 2) {
-					fprintf(stderr, "invalid resampling quality %d (use 0, 1 or 2)\n", resample_quality);
+				if (resample_quality < 0 || resample_quality > 3) {
+					fprintf(stderr, "invalid resampling quality %d (use 0, 1, 2 or 3)\n", resample_quality);
 					usage();
 				}
-				printf("Resampling enabled: SINC %s quality.\n",
-					resample_quality == 0 ? "best" : (resample_quality == 1 ? "medium" : "fastest"));
+				printf("Resampling enabled: %s quality (%s backend).\n",
+					resample_quality == 0 ? "best" :
+					(resample_quality == 1 ? "high" :
+					(resample_quality == 2 ? "low" : "fastest")),
+					iq_resample_backend());
 				break;
 			default:
 				usage();
@@ -1391,10 +1337,8 @@ extern "C" {
 
 				// reset the resampler: the next client configures it again
 				pthread_mutex_lock(&resample_mutex);
-				if (src_state != NULL) {
-					src_delete(src_state);
-					src_state = NULL;
-				}
+				iq_resample_destroy(rs_state);
+				rs_state = NULL;
 				resample_ratio = 1.0;
 				client_rate = 0;
 				pthread_mutex_unlock(&resample_mutex);
