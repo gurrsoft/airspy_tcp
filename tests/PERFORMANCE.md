@@ -1,8 +1,12 @@
 # Resampling performance: libsamplerate vs libsoxr
 
-Measurements behind the `-Q` resampling backend choice. Benchmark programs:
-`tests/bench_resample.c` (`make bench`) and `tests/bench_soxr.c`
-(`make bench-soxr`). Both are host-only (no Airspy needed).
+Measurements behind the `-Q` resampling backend choice. Benchmark program:
+`tests/bench_iq_resample.c` (`make bench`) — it uses only the public
+`iq_resample` API and is built once per backend, so both binaries measure
+the exact production code. Host-only (no Airspy needed); only backends
+whose library is installed are built. (An earlier stage-split profiling
+program, `bench_resample.c`, was removed after its conclusions were folded
+into "Where the CPU time goes" below.)
 
 Measured 2026-12 on an Intel Core i7-13600K, one core, `-O2`,
 libsamplerate 0.2.2, libsoxr 0.1.3.
@@ -36,6 +40,63 @@ Conclusions:
   100× faster than SINC_BEST anyway.)
 - The sinc math is ~100% of the cost; **quality level dominates**. Ratio
   matters little (worst case 0.341 is only ~12% slower than 0.5).
+
+## Complete throughput table (both backends)
+
+`make bench` output (max input kS/s, minimum 0.25 s per cell; block size
+makes no measurable difference, shown for completeness):
+
+**libsoxr backend**
+
+| ratio | block | -Q 0 | -Q 1 | -Q 2 | -Q 3 |
+|---|---|---|---|---|---|
+| 6.000M→2.048M | 4096 | 94812 | 146816 | 169290 | 282968 |
+| 6.000M→2.048M | 8192 | 95078 | 149757 | 171264 | 286043 |
+| 6.000M→2.048M | 16384 | 95520 | 150375 | 172213 | 286220 |
+| 4.096M→2.048M | 4096 | 157147 | 201200 | 226861 | 216796 |
+| 4.096M→2.048M | 8192 | 158625 | 203889 | 230242 | 217628 |
+| 4.096M→2.048M | 16384 | 160302 | 206885 | 231183 | 218497 |
+| 3.000M→2.048M | 4096 | 56129 | 87425 | 97509 | 170323 |
+| 3.000M→2.048M | 8192 | 56388 | 88349 | 99673 | 170587 |
+| 3.000M→2.048M | 16384 | 56626 | 88345 | 99580 | 171831 |
+| 2.048M→4.096M | 4096 | 72888 | 92962 | 98789 | 67100 |
+| 2.048M→4.096M | 8192 | 73049 | 93800 | 99344 | 67077 |
+| 2.048M→4.096M | 16384 | 73054 | 94097 | 99347 | 67131 |
+
+**libsamplerate backend**
+
+| ratio | block | -Q 0 | -Q 1 | -Q 2 | -Q 3 |
+|---|---|---|---|---|---|
+| 6.000M→2.048M | 4096 | 2256 | 7814 | 17648 | 300642 |
+| 6.000M→2.048M | 8192 | 2256 | 7813 | 17609 | 301199 |
+| 6.000M→2.048M | 16384 | 2235 | 7814 | 17648 | 302547 |
+| 4.096M→2.048M | 4096 | 2492 | 7954 | 16691 | 261743 |
+| 4.096M→2.048M | 8192 | 2510 | 7975 | 16689 | 262418 |
+| 4.096M→2.048M | 16384 | 2513 | 7971 | 16706 | 262589 |
+| 3.000M→2.048M | 4096 | 2185 | 7294 | 15789 | 192479 |
+| 3.000M→2.048M | 8192 | 2188 | 7321 | 15733 | 192245 |
+| 3.000M→2.048M | 16384 | 2200 | 7319 | 15720 | 192419 |
+| 2.048M→4.096M | 4096 | 1205 | 3642 | 7330 | 74927 |
+| 2.048M→4.096M | 8192 | 1205 | 3637 | 7328 | 74215 |
+| 2.048M→4.096M | 16384 | 1205 | 3618 | 7331 | 74880 |
+
+Reading notes:
+
+- **-Q 0 is the problem case on libsamplerate** (1.2–2.5 MS/s input) and a
+  non-issue on soxr (56–160 MS/s input; even the slowest cell has >9×
+  headroom over the 6 MS/s requirement).
+- **soxr QQ (-Q 3) is not uniformly the fastest**: it wins at the worst
+  decimation ratio (283 MS/s at 0.341) but is *slower* than LQ at ratio
+  0.5 (217 vs 227 MS/s) and much slower when upsampling (67 vs 99 MS/s at
+  ratio 2) — soxr's QQ is cubic interpolation, whose per-output cost grows
+  with the interpolation factor. On the libsamplerate backend, LINEAR
+  (-Q 3) is the fastest option at every ratio, as expected for a Pi-viable
+  fallback.
+- **libsamplerate upsampling is slow at every SINC quality** (1.2–7.3 MS/s
+  input for 2.048M→4.096M). A client asking 4.096M from a 2.048M hardware
+  rate would drop out on -Q 0..2 there; the soxr backend handles it easily.
+- Ratio 0.683 (3.000M→2.048M) is the slowest soxr decimation cell for -Q 0
+  (56 MS/s) — still 9× the requirement.
 
 ## libsoxr throughput (worst case: ratio 2.048M/6.000M = 0.341, 8192-frame blocks)
 
@@ -71,20 +132,27 @@ larger block sizes it could engage, but there is nothing to win here.)
 
 ## Quality: soxr vs libsamplerate agreement
 
-`bench_soxr` part 1 resamples the same sine wave through both backends
-(steady state, filter startup discarded) and compares band powers with a
-full non-decimated DFT (Hann-windowed — with a rectangular window, leakage
+The benchmark resamples the same sine wave through each backend (steady
+state, filter startup discarded) and compares band powers with a full
+non-decimated DFT (Hann-windowed — with a rectangular window, leakage
 skirts from the tone dominate noise-floor bands within a few kHz of it;
 an early version of the benchmark measured this and produced a bogus
-"soxr worse" result):
+"soxr worse" result).
 
-| case | signal power ratio (soxr/lsr) | near-Nyquist residual | mid-band floor |
+Across backends (6M→2.048M, 100 kHz tone; and 4.096M→2.048M, 500 kHz
+tone): signal power ratios 1.007 and 1.036, near-Nyquist residuals
+−76 to −79 dB, mid-band floors −66 to −73 dB — identical within
+measurement precision.
+
+Across `-Q` levels on the production module (6M→2.048M, 100 kHz tone):
+
+| backend | signal power spread over -Q 0..3 | near-Nyquist | mid-band floor |
 |---|---|---|---|
-| 6M→2.048M, 100 kHz tone | 1.007 | soxr −78.8 dB rel. signal | soxr −73.2 dB, lsr −73.2 dB |
-| 4.096M→2.048M, 500 kHz tone | 1.036 | soxr −75.7 dB rel. signal | soxr −66.4 dB, lsr −66.6 dB |
+| libsoxr | ±0.25 dB | −71 to −84 dB | −70 to −73 dB |
+| libsamplerate | ±0.01 dB | −72 to −84 dB | −70 to −73 dB |
 
-Signal amplitudes agree within 3.6% (the remainder is the different filter
-passband/rolloff tradeoffs of the two libraries), and residual/noise floors
+Signal amplitudes agree within a few percent everywhere (the remainder is
+the different filter passband/rolloff tradeoffs), and residual/noise floors
 are identical within measurement precision. Both backends are transparent
 for SDR use; neither shows a quality advantage over the other.
 

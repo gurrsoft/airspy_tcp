@@ -58,20 +58,30 @@ tests/test_pick_hw_rate:	tests/test_pick_hw_rate.c rate_select.c rate_select.h
 tests/test_iq_resample:	tests/test_iq_resample.c iq_resample.c iq_resample.h
 	$(CC) -Wall -O2 -I. $(BE_CFLAGS) -o $@ $< iq_resample.c $(BE_LIBS) -lm
 
-# resampling CPU benchmark (host-only, no device needed)
-bench:	tests/bench_resample
+# resampling benchmark: complete cross-backend table (host-only, no device
+# needed). The module is single-backend per compilation unit, so the bench
+# source is built once per backend and both binaries exercise the exact
+# production iq_resample.c code. Only backends whose library is installed
+# are built and run.
+BENCH_BINS =
+ifeq ($(HAVE_SOXR),yes)
+BENCH_BINS += tests/bench_iq_resample_soxr
+endif
+ifeq ($(HAVE_LSR),yes)
+BENCH_BINS += tests/bench_iq_resample_lsr
+endif
 
-tests/bench_resample:	tests/bench_resample.c
-	$(CC) -Wall -O2 -o $@ $< `pkg-config --cflags samplerate` `pkg-config --libs samplerate` -lm
+bench: $(BENCH_BINS)
+	@for b in $(BENCH_BINS); do ./$$b; echo; done
 
-# soxr vs libsamplerate benchmark (host-only, no device needed)
-bench-soxr:	tests/bench_soxr
+tests/bench_iq_resample_soxr: tests/bench_iq_resample.c iq_resample.c iq_resample.h
+	$(CC) -Wall -O2 -I. -DRESAMPLE_SOXR `pkg-config --cflags soxr` -o $@ $< iq_resample.c `pkg-config --libs soxr` -lm
 
-tests/bench_soxr:	tests/bench_soxr.c
-	$(CC) -Wall -O2 -o $@ $< `pkg-config --cflags soxr` `pkg-config --libs soxr` `pkg-config --cflags samplerate` `pkg-config --libs samplerate` -lm
+tests/bench_iq_resample_lsr: tests/bench_iq_resample.c iq_resample.c iq_resample.h
+	$(CC) -Wall -O2 -I. -DRESAMPLE_SAMPLERATE `pkg-config --cflags samplerate` -o $@ $< iq_resample.c `pkg-config --libs samplerate` -lm
 
 clean:
 	@\rm -f *.o airspy_tcp tests/test_pick_hw_rate tests/test_iq_resample \
-		tests/bench_resample tests/bench_soxr
+		tests/bench_iq_resample_soxr tests/bench_iq_resample_lsr
 
-.PHONY: test bench bench-soxr
+.PHONY: test bench

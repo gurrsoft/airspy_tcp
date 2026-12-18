@@ -1,8 +1,11 @@
 *.o
 
-# compiled binary
+# compiled binaries
 airspy_tcp
-test_pick_hw_rate
+tests/test_pick_hw_rate
+tests/test_iq_resample
+tests/bench_iq_resample_soxr
+tests/bench_iq_resample_lsr
 
 # local temp copies
 *.c_
@@ -16,6 +19,4 @@ build.sh
 
 # scratch/debug artifacts
 tmp/
-tests/bench_resample
-tests/bench_soxr
 PROGRESS.md
