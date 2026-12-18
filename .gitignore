@@ -13,3 +13,9 @@ Makefile_
 Makefile__
 
 build.sh
+
+# scratch/debug artifacts
+tmp/
+tests/bench_resample
+tests/bench_soxr
+PROGRESS.md
