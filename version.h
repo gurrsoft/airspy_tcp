@@ -1,7 +1,7 @@
 #ifndef __VERSION_H
 #define __VERSION_H
 
-#define VERSION "0.15"
-#define VERSION_DATE "2026-08-30"
+#define VERSION "0.16"
+#define VERSION_DATE "2026-12-19"
 
 #endif
