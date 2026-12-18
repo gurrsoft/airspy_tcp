@@ -1,8 +1,9 @@
 # airspy_tcp
 ## a rtl-tcp compatible, IQ server for airspy SDR
 
-### 2026-12-19
-New feature: `-Q` resampling quality levels
+### Version 0.16 (2026-12-19)
+
+#### `-Q` resampling quality levels
 
 Airspy devices support only a handful of hardware sample rates each (the Airspy Mini, for instance, offers 3 MSPS and 6 MSPS; other models have different sets). With `-Q <quality>` the server resamples the SDR data on the fly so clients can request any "standard" rtl-sdr sample rate, e.g. 2048000 or 250000. Quality: `0` best, `1` high, `2` low, `3` fastest. Using `-Q` implicitly enables resampling.
 
@@ -11,15 +12,18 @@ The resampling backend is auto-detected at build time via pkg-config: [libsoxr](
 - If `-s` is **not** given, the program picks the hardware rate per client request: the smallest supported rate that is >= the client rate and forms a "round" ratio with it (small numerator/denominator, e.g. 2/1 or 3/2). For the Airspy Mini's rates, a client asking 2048000 gets hardware 4096000 (2/1, the undocumented rate), 2000000 gets 3000000 (3/2), 4000000 gets 6000000 (3/2). If the client rate is above every hardware rate, an error is printed and the previous setting keeps streaming.
 - If `-s` **is** given, that hardware rate is always used and the program upsamples or downsamples to the client rate as needed; upsampling emits a warning, since it cannot create information the radio never sampled.
 
-New feature: `-v` is now layered — `-v` for verbose output, `-v -v` (or `-vv`) for debug traces such as individual protocol commands.
+#### Layered `-v` verbosity
 
-New feature: `-r` release mode
+`-v` for verbose output, `-v -v` (or `-vv`) for debug traces such as individual protocol commands.
+
+#### `-r` release mode
 
 The device is opened at startup only to read out the supported sample rates, then released. It is (re)opened and configured when the first client
 connects, and released again when the last client disconnects. While the device is released, control-port clients (port + 1) are rejected and 
 disconnected. Use this if another program (or a USB hub/ power management) needs exclusive access to the Airspy while the server idles.
 
-### 2026-08-30
+### Version 0.15 (2026-08-30)
+
 Backporting improvements from https://github.com/softsyst/sdr_tcpip (by gurrsoft).
 
 ### Compiling on Debian-ish distros
