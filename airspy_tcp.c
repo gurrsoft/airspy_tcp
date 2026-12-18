@@ -1103,6 +1103,11 @@ extern "C" {
 					fprintf(stderr, "invalid resampling quality %d (use 0, 1, 2 or 3)\n", resample_quality);
 					usage();
 				}
+				if (strcmp(iq_resample_backend(), "none") == 0) {
+					fprintf(stderr, "resampling requested (-Q) but this build has no resampler "
+						"(neither libsoxr nor libsamplerate found at build time)\n");
+					exit(1);
+				}
 				printf("Resampling enabled: %s quality (%s backend).\n",
 					resample_quality == 0 ? "best" :
 					(resample_quality == 1 ? "high" :

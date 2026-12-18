@@ -93,7 +93,7 @@ for SDR use; neither shows a quality advantage over the other.
 Quality levels are defined relative — 0 is best, 3 is fastest — and each
 backend maps them to its own best/medium/fastest options:
 
-| `-Q` | soxr backend (`make BACKEND=soxr`) | libsamplerate backend (default) |
+| `-Q` | soxr backend (default when installed) | libsamplerate backend (fallback) |
 |---|---|---|
 | 0 | SOXR_VHQ (28-bit) | SRC_SINC_BEST_QUALITY |
 | 1 | SOXR_HQ (20-bit) | SRC_SINC_MEDIUM_QUALITY |
@@ -110,6 +110,9 @@ consistent across backends; the absolute character of each level differs
 
 ## Recommendation
 
-Build with `make BACKEND=soxr` for `-Q 0` at full Airspy rates. The
-libsamplerate backend remains the default build and is fine for `-Q 1`
-(~30% headroom at 6 MSPS) and all lower levels.
+The Makefile auto-detects the backend via pkg-config and prefers libsoxr,
+so a plain `make` gets the fast backend for `-Q 0` at full Airspy rates.
+If only libsamplerate is installed it is used instead (fine for `-Q 1`,
+~30% headroom at 6 MSPS, and all lower levels); with neither library
+installed, resampling is compiled out and `-Q` reports an error. Force a
+specific backend with `make BACKEND=soxr|samplerate|none`.

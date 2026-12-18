@@ -1,8 +1,10 @@
 // iq_resample.c - shared int16 I/Q resampling pipeline (see iq_resample.h).
 //
 // Backend is selected at compile time: -DRESAMPLE_SOXR builds against
-// libsoxr, otherwise against libsamplerate (the default). Both paths are
-// kept; see tests/PERFORMANCE.md for the measurements behind the choice.
+// libsoxr, -DRESAMPLE_SAMPLERATE against libsamplerate, and -DRESAMPLE_NONE
+// compiles resampling out entirely (create() fails, process() returns 0).
+// The Makefile auto-detects via pkg-config (soxr preferred); see
+// tests/PERFORMANCE.md for the measurements behind the preference.
 
 #include "iq_resample.h"
 
@@ -12,7 +14,7 @@
 
 #ifdef RESAMPLE_SOXR
 #include <soxr.h>
-#else
+#elif defined(RESAMPLE_SAMPLERATE)
 #include <samplerate.h>
 #endif
 
@@ -26,7 +28,7 @@ struct iq_resampler {
 	double ratio;		// client_rate / hw_rate
 #ifdef RESAMPLE_SOXR
 	soxr_t soxr;
-#else
+#elif defined(RESAMPLE_SAMPLERATE)
 	SRC_STATE *src;
 #endif
 	float *fin;		// scratch: input as float, I/Q interleaved
@@ -35,6 +37,8 @@ struct iq_resampler {
 	int fout_cap;		// in float values
 	int err_printed;	// report a process() failure only once
 };
+
+#if defined(RESAMPLE_SOXR) || defined(RESAMPLE_SAMPLERATE)
 
 #ifdef RESAMPLE_SOXR
 
@@ -50,7 +54,7 @@ static unsigned soxr_quality_for(iq_quality_t q)
 
 const char *iq_resample_backend(void) { return "libsoxr"; }
 
-#else // libsamplerate
+#else // RESAMPLE_SAMPLERATE
 
 static int src_converter_for(iq_quality_t q)
 {
@@ -64,7 +68,13 @@ static int src_converter_for(iq_quality_t q)
 
 const char *iq_resample_backend(void) { return "libsamplerate"; }
 
-#endif
+#endif // backend quality maps
+
+#else // RESAMPLE_NONE
+
+const char *iq_resample_backend(void) { return "none"; }
+
+#endif // backend selection
 
 iq_resampler *iq_resample_create(uint32_t hw_rate, uint32_t client_rate,
 				 iq_quality_t quality)
@@ -75,7 +85,7 @@ iq_resampler *iq_resample_create(uint32_t hw_rate, uint32_t client_rate,
 		return NULL;
 	rs->ratio = (double) client_rate / (double) hw_rate;
 
-#ifdef RESAMPLE_SOXR
+#if defined(RESAMPLE_SOXR)
 	{
 		soxr_io_spec_t io = soxr_io_spec(SOXR_FLOAT32_I, SOXR_FLOAT32_I);
 		soxr_quality_spec_t q = soxr_quality_spec(soxr_quality_for(quality), 0);
@@ -92,7 +102,7 @@ iq_resampler *iq_resample_create(uint32_t hw_rate, uint32_t client_rate,
 			return NULL;
 		}
 	}
-#else
+#elif defined(RESAMPLE_SAMPLERATE)
 	{
 		int err = 0;
 
@@ -103,6 +113,18 @@ iq_resampler *iq_resample_create(uint32_t hw_rate, uint32_t client_rate,
 			return NULL;
 		}
 	}
+#else // RESAMPLE_NONE
+	{
+		static int warned;
+
+		if (!warned) {
+			fprintf(stderr, "resampling not available: this build "
+				"has neither libsoxr nor libsamplerate\n");
+			warned = 1;
+		}
+	}
+	free(rs);
+	return NULL;
 #endif
 
 	return rs;
@@ -115,7 +137,7 @@ void iq_resample_destroy(iq_resampler *rs)
 
 #ifdef RESAMPLE_SOXR
 	soxr_delete(rs->soxr);
-#else
+#elif defined(RESAMPLE_SAMPLERATE)
 	src_delete(rs->src);
 #endif
 	free(rs->fin);
@@ -159,7 +181,7 @@ int iq_resample_process(iq_resampler *rs, const short *in, int in_frames,
 	for (i = 0; i < in_len; i++)
 		rs->fin[i] = (float) in[i] * (1.0f / 32768.0f);
 
-#ifdef RESAMPLE_SOXR
+#if defined(RESAMPLE_SOXR)
 	{
 		size_t idone = 0, odone = 0;
 		soxr_error_t e = soxr_process(rs->soxr, rs->fin, (size_t) in_frames,
@@ -185,7 +207,7 @@ int iq_resample_process(iq_resampler *rs, const short *in, int in_frames,
 		}
 		out_frames = (int) odone;
 	}
-#else
+#elif defined(RESAMPLE_SAMPLERATE)
 	{
 		SRC_DATA data;
 

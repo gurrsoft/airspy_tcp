@@ -1,9 +1,9 @@
 // test_iq_resample.c - unit tests for the shared iq_resample pipeline.
 //
 // Links against the production iq_resample.c, so the exact code
-// airspy_tcp uses is what gets tested. Build both backends:
-//   make test                    (libsamplerate backend)
-//   make BACKEND=soxr test       (libsoxr backend)
+// airspy_tcp uses is what gets tested. The backend follows the Makefile
+// auto-detection (soxr preferred); force one with:
+//   make BACKEND=soxr test       /   make BACKEND=samplerate test
 // Host-only, no device needed.
 
 #include <stdio.h>
