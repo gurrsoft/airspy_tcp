@@ -391,7 +391,16 @@ extern "C" {
 			uint8_t *buf;
 			buf = (uint8_t*) (pIn);
 			rpt = (struct llist*) malloc(sizeof(struct llist));
+			if (rpt == NULL) {
+				fprintf(stderr, "enqueue_iq: out of memory\n");
+				return;
+			}
 			rpt->data = (char*) malloc(len);
+			if (rpt->data == NULL) {
+				fprintf(stderr, "enqueue_iq: out of memory\n");
+				free(rpt);
+				return;
+			}
 			rpt->len = len;
 			rpt->next = NULL;
 			memcpy(rpt->data, buf, len);
@@ -400,7 +409,16 @@ extern "C" {
 		{
 			len = BitWidth*2 * sample_count; //bw== 1: 8, bw==2: 16 Bit transfer
 			rpt = (struct llist*) malloc(sizeof(struct llist));
+			if (rpt == NULL) {
+				fprintf(stderr, "enqueue_iq: out of memory\n");
+				return;
+			}
 			uint8_t *buf = (uint8_t*) malloc(len);
+			if (buf == NULL) {
+				fprintf(stderr, "enqueue_iq: out of memory\n");
+				free(rpt);
+				return;
+			}
 			rpt->data = (char*)buf;
 			rpt->len = len;
 			rpt->next = NULL;
@@ -421,7 +439,16 @@ extern "C" {
 			// one byte per I/Q pair (I in the low nibble, Q in the high nibble)
 			len = sample_count;
 			rpt = (struct llist*) malloc(sizeof(struct llist));
+			if (rpt == NULL) {
+				fprintf(stderr, "enqueue_iq: out of memory\n");
+				return;
+			}
 			uint8_t *buf = (uint8_t*) malloc(len);
+			if (buf == NULL) {
+				fprintf(stderr, "enqueue_iq: out of memory\n");
+				free(rpt);
+				return;
+			}
 			rpt->data = (char*) buf;
 			rpt->len = len;
 			rpt->next = NULL;
