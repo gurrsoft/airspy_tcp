@@ -205,7 +205,7 @@ extern "C" {
 
 	void usage(void)
 	{
-		printf("airspy_tcp, a rtl-tcp compatible, I/Q server for airspy SDR\n\n"
+		fprintf(stderr, "airspy_tcp, a rtl-tcp compatible, I/Q server for airspy SDR\n\n"
 			"Usage:\t[-a listen address]\n"
 			"\t[-p listen port (default: 1234)]\n"
 			"\t[-f frequency to tune to [Hz]]\n"
@@ -364,7 +364,7 @@ extern "C" {
 			//usleep(1000000);
 			if (r != AIRSPY_SUCCESS+1)
 			{
-				printf("Airspy read r820t failed at register %d with error%d\n", i, r);
+				fprintf(stderr, "Airspy read r820t failed at register %d with error %d\n", i, r);
 				return r;
 			}
 			//printf("Register %d \n", i);
@@ -570,9 +570,9 @@ extern "C" {
 					if (bytessent == SOCKET_ERROR)
 					{
 #ifdef _WIN32
-						printf("worker socket bye due to SOCKET_ERROR : %d\n", WSAGetLastError());
+						fprintf(stderr, "worker socket bye due to SOCKET_ERROR : %d\n", WSAGetLastError());
 #else
-						printf("worker socket bye due to SOCKET_ERROR : %d\n", errno);
+						fprintf(stderr, "worker socket bye due to SOCKET_ERROR : %d\n", errno);
 #endif
 						client_gone = 1;
 						pthread_exit(NULL);
@@ -609,20 +609,19 @@ extern "C" {
 		r = airspy_set_lna_agc(dev, value);
 		if (r != AIRSPY_SUCCESS)
 		{
-			printf("Set LNA AGC %d failed with %d\n", value, r);
+			fprintf(stderr, "Set LNA AGC %d failed: %s (%d)\n", value, airspy_error_name((enum airspy_error)r), r);
 			return r;
 		}
-		else
+		if (verbose)
 			printf("Set LNA AGC %d succeeded\n", value);
-
 
 		r = airspy_set_mixer_agc(dev, value);
 		if (r != AIRSPY_SUCCESS)
 		{
-			printf("Set Mixer AGC %d failed with %d\n", value, r);
+			fprintf(stderr, "Set Mixer AGC %d failed: %s (%d)\n", value, airspy_error_name((enum airspy_error)r), r);
 			return r;
 		}
-		else
+		if (verbose)
 			printf("Set Mixer AGC %d succeeded\n", value);
 		return r;
 	}
@@ -642,11 +641,11 @@ extern "C" {
 		{
 			r = airspy_set_samplerate(dev, fs);
 			if (r == AIRSPY_SUCCESS) {
-				printf("Set sample rate %d succeeded\n", fs);
+				if (verbose) printf("Set sample rate %u succeeded\n", fs);
 				hw_rate = fs;
 			}
 			else
-				printf("Set sample rate %d failed with error %d\n", fs, r);
+				fprintf(stderr, "Set sample rate %u failed: %s (%d)\n", fs, airspy_error_name((enum airspy_error)r), r);
 			return r;
 		}
 
@@ -655,18 +654,18 @@ extern "C" {
 			if ((fs == 2048000u && supported_samplerates[i] == 3000000u) || supported_samplerates[i] == fs)
 				break;
 			if (i >= fscount) {
-				printf("sample rate %d not supported\n", fs);
+				fprintf(stderr, "sample rate %u not supported\n", fs);
 				return AIRSPY_ERROR_INVALID_PARAM;
 			}
 		}
 
 		r = airspy_set_samplerate(dev, i);
 		if (r == AIRSPY_SUCCESS) {
-			printf("Set sample rate %d succeeded\n", supported_samplerates[i]);
+			if (verbose) printf("Set sample rate %u succeeded\n", fs);
 			hw_rate = supported_samplerates[i];
 		}
 		else
-			printf("Set sample rate %d failed with error %d\n", fs, r);
+			fprintf(stderr, "Set sample rate %u failed: %s (%d)\n", fs, airspy_error_name((enum airspy_error)r), r);
 		return r;
 	}
 
@@ -679,14 +678,14 @@ extern "C" {
 		ff = (uint32_t)((float)f*(1.0 + (float)ppm_error / 1e6));
 		r = airspy_set_freq(dev, ff);
 		if (r != AIRSPY_SUCCESS)
-			printf("Set frequency %d failed with %d", ff, r);
+			fprintf(stderr, "Set frequency %u failed: %s (%d)\n", ff, airspy_error_name((enum airspy_error)r), r);
 
 		usleep(100000);
 
 		ff = (uint32_t)((float)f*(1.0 + (float)ppm_error100 / 1e8));
 		r = airspy_set_freq(dev, ff);
 		if (r != AIRSPY_SUCCESS)
-			printf("Set frequency %d failed with %d", ff, r);
+			fprintf(stderr, "Set frequency %u failed: %s (%d)\n", ff, airspy_error_name((enum airspy_error)r), r);
 
 		return r;
 	}
@@ -710,7 +709,7 @@ extern "C" {
 		} else {
 			want_hw = rate_select_pick(fs);
 			if (want_hw == 0) {
-				printf("sample rate %u not supported\n", fs);
+				fprintf(stderr, "sample rate %u not supported\n", fs);
 				return;
 			}
 		}
@@ -721,7 +720,7 @@ extern "C" {
 		}
 
 		if (fs > want_hw)
-			printf("warning: upsampling from %u to %u\n", want_hw, fs);
+			fprintf(stderr, "warning: upsampling from %u to %u\n", want_hw, fs);
 
 		new_ratio = (double)fs / (double)want_hw;
 
@@ -731,22 +730,22 @@ extern "C" {
 			new_state = iq_resample_create(want_hw, fs,
 						       (iq_quality_t) resample_quality);
 			if (new_state == NULL) {
-				printf("resampler creation failed\n");
+				fprintf(stderr, "resampler creation failed\n");
 				return;
 			}
 		}
 
 		// switch the hardware rate if needed: a brief stop of the stream
 		if (want_hw != hw_rate) {
-			fprintf(stderr, "switching hw sample rate %u -> %u\n", hw_rate, want_hw);
+			printf("switching hw sample rate %u -> %u\n", hw_rate, want_hw);
 
 			r = airspy_stop_rx(dev);
 			if (r != AIRSPY_SUCCESS)
-				printf("airspy_stop_rx() failed: %d\n", r);
+				fprintf(stderr, "airspy_stop_rx() failed: %s (%d)\n", airspy_error_name((enum airspy_error)r), r);
 
 			r = set_samplerate(want_hw);
 			if (r != AIRSPY_SUCCESS) {
-				printf("hw sample rate switch to %u failed, staying at %u\n", want_hw, hw_rate);
+				fprintf(stderr, "hw sample rate switch to %u failed, staying at %u\n", want_hw, hw_rate);
 				airspy_start_rx(dev, rx_callback, NULL);
 				iq_resample_destroy(new_state);
 				return;
@@ -754,7 +753,7 @@ extern "C" {
 
 			r = airspy_start_rx(dev, rx_callback, NULL);
 			if (r != AIRSPY_SUCCESS)
-				printf("airspy_start_rx() failed: %d\n", r);
+				fprintf(stderr, "airspy_start_rx() failed: %s (%d)\n", airspy_error_name((enum airspy_error)r), r);
 		}
 
 		// atomic swap of resampler + ratio
@@ -799,9 +798,9 @@ extern "C" {
 					if (verbose >= 2) printf("DBG cmd recv %d bytes (left %d)\n", received, left);
 					if (received == SOCKET_ERROR) {
 #ifdef _WIN32
-						printf("comm socket error : %d\n", WSAGetLastError());
+						fprintf(stderr, "comm socket error : %d\n", WSAGetLastError());
 #else
-						printf("comm socket error : %d\n", errno);
+						fprintf(stderr, "comm socket error : %d\n", errno);
 #endif
 						client_gone = 1;
 						pthread_cond_signal(&cond);	// wake tcp_worker if it is waiting
@@ -854,7 +853,7 @@ extern "C" {
 				if (verbose) printf("set if stage gain %d : not implemented\n", ntohl(cmd.param));
 				break;
 			case SET_TEST_MODE:
-				if (verbose) printf("set test mode %d: not impmemented\n", ntohl(cmd.param));
+				if (verbose) printf("set test mode %d: not implemented\n", ntohl(cmd.param));
 				break;
 			case SET_AGC_MODE://0x08
 				//set_agc(ntohl(cmd.param));
@@ -863,7 +862,7 @@ extern "C" {
 				if (verbose) printf("set direct sampling %d: not implemented\n", ntohl(cmd.param));
 				break;
 			case SET_OFFSET_TUNING://0x0a
-				if (verbose) printf("set offset tuning %d : not impemented\n", ntohl(cmd.param));
+				if (verbose) printf("set offset tuning %d : not implemented\n", ntohl(cmd.param));
 				break;
 			case SET_RTL_CRYSTAL:
 				if (verbose) printf("set rtl xtal %d : not implemented\n", ntohl(cmd.param));
@@ -882,7 +881,7 @@ extern "C" {
 				break;
 			case SET_I2C_TUNER_REGISTER://0x43
 				tmp = ntohl(cmd.param);
-				printf("set i2c register x%03X to x%03X with mask x%02X\n", (tmp >> 20) & 0xfff, tmp & 0xfff, (tmp >> 12) & 0xff);
+				if (verbose) printf("set i2c register x%03X to x%03X with mask x%02X\n", (tmp >> 20) & 0xfff, tmp & 0xfff, (tmp >> 12) & 0xff);
 				airspy_r820t_write(dev, (tmp >> 20) & 0xfff, tmp & 0xfff);
 				//airspy_r820t_write(dev, (tmp >> 20) & 0xfff, (tmp >> 12) & 0xff, tmp & 0xfff);
 				break;
@@ -1014,7 +1013,7 @@ extern "C" {
 		dongle_info_t dongle_info;
 		pthread_t thread_ctrl; //-cs- for periodically reading the register values
 		int do_exit_thrd_ctrl = 0;
-		verbose = 1;
+		verbose = 0;	// quiet by default; -v = verbose, -v -v = debug traces
 
 #ifdef _WIN32
 		WSADATA wsd;
@@ -1024,29 +1023,24 @@ extern "C" {
 		struct sigaction sigact, sigign;
 #endif
 
-		printf("airspy_tcp, an I/Q data server for Airspy receivers\n"
-			"Version " VERSION ", " VERSION_DATE "\n\n");
-
 #ifdef _WIN32
 		int lastError = 0;
 		HINSTANCE Handle = LoadLibrary("libairspy.dll");
 		if (Handle == 0)
 		{
-			printf("Error %d loading libairspy.dll\n", GetLastError());
+			fprintf(stderr, "Error %d loading libairspy.dll\n", GetLastError());
 			return -1;
 		}
 
 		if (!load_airspyFunctions(Handle))
 		{
-			printf("Cannot load functions from libairspy.dll library.\n");
+			fprintf(stderr, "Cannot load functions from libairspy.dll library.\n");
 			return -1;
 		}
 #endif
 
 		airspy_lib_version_t libversion;
 		airspy_lib_version(&libversion);
-
-		printf("Airspy library version %d.%d.%d\n\n", libversion.major_version, libversion.minor_version, libversion.revision);
 
 		while ((opt = getopt(argc, argv, "a:p:f:g:s:b:n:d:P:TD:W:vArQ:")) != -1) {
 			switch (opt)
@@ -1120,6 +1114,10 @@ extern "C" {
 			}
 		}
 
+		printf("airspy_tcp, an I/Q data server for Airspy receivers\n"
+			"Version " VERSION ", " VERSION_DATE "\n\n");
+		printf("Airspy library version %d.%d.%d\n\n", libversion.major_version, libversion.minor_version, libversion.revision);
+
 		if (argc < optind)
 			usage();
 
@@ -1150,7 +1148,7 @@ extern "C" {
 			airspy_close(dev);
 			dev = NULL;
 
-			fprintf(stderr, "Device released, will be reopened on client connection\n");
+			printf("Device released, will be reopened on client connection\n");
 		} else {
 			r = setup_device();
 			if (r != AIRSPY_SUCCESS) {
@@ -1222,13 +1220,14 @@ extern "C" {
 		r = fcntl(listensocket, F_SETFL, r | O_NONBLOCK);
 #endif
 
+		printf("Use the device argument 'rtl_tcp=%s:%d' in OsmoSDR "
+			"(gr-osmosdr) source\n"
+			"to receive samples in GRC and control "
+			"parameters (frequency, gain, ...).\n",
+			addr, port);
+
 		while (1) {
 			printf("listening...\n");
-			printf("Use the device argument 'rtl_tcp=%s:%d' in OsmoSDR "
-				"(gr-osmosdr) source\n"
-				"to receive samples in GRC and control "
-				"parameters (frequency, gain, ...).\n",
-				addr, port);
 			listen(listensocket, 1);
 
 			while (1) {
@@ -1291,7 +1290,7 @@ extern "C" {
 
 			r = send(client_socket, (const char *)&dongle_info, sizeof(dongle_info), 0);
 			if (sizeof(dongle_info) != r) {
-				printf("failed to send dongle information\n");
+				fprintf(stderr, "failed to send dongle information\n");
 				break;
 			}
 
@@ -1303,7 +1302,7 @@ extern "C" {
 			r = pthread_create(&command_thread, &attr, command_worker, NULL);
 			pthread_attr_destroy(&attr);
 
-			fprintf(stderr, "start rx\n");
+			printf("start rx\n");
 			r = airspy_start_rx(dev, rx_callback, NULL);
 			if (r != AIRSPY_SUCCESS) {
 				fprintf(stderr, "airspy_start_rx() failed: %s (%d)\n", airspy_error_name((enum airspy_error)r), r);
@@ -1315,7 +1314,7 @@ extern "C" {
 
 			closesocket(client_socket);
 
-			fprintf(stderr, "stop rx\n");
+			printf("stop rx\n");
 
 			r = airspy_stop_rx(dev);
 			if (r != AIRSPY_SUCCESS) {
@@ -1335,7 +1334,7 @@ extern "C" {
 
 			if (release_when_idle && dev != NULL) {
 				airspy_dev_lock();
-				fprintf(stderr, "No clients connected, releasing device\n");
+				printf("No clients connected, releasing device\n");
 				airspy_close(dev);
 				dev = NULL;
 				airspy_dev_unlock();

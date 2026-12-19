@@ -66,7 +66,7 @@ typedef int socklen_t;
 #define NUM_I2C_REGISTERS  32
 #define TX_BUF_LEN (NUM_I2C_REGISTERS+3) //2 len, 1 command
 
-const int REPORT_I2C_REGS = 0x48;   /* perodically report I2C registers */
+const int REPORT_I2C_REGS = 0x48;   /* periodically report I2C registers */
 
 
 ctrl_thread_data_t ctrl_thread_data;
