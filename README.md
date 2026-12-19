@@ -46,6 +46,17 @@ If all worked out you should see the compiled binary `airspy_tcp` in the directo
 <p>Sorry, while I tried to preserve all the code bits softsyst/QIRX has written for Windows support (and QIRX support generally), none of these are tested. 
 I am also not set up to do Windows builds.</p>
 
+### Testing
+
+`make test` runs the host-only unit tests (hardware rate selection and the
+resampling backend); no device is required.
+
+`make test-integration` runs the integration scripts under `tests/`, which
+exercise the live server: stalled-client recovery, signal handling, device
+release/reopen, and the sample-rate matrix. These require a connected Airspy
+and run sequentially, stopping on the first failure. The binary is built first.
+Any single script can also be run directly, e.g. `./tests/test_signal_handling.sh`.
+
 ### Original readme notes
 airspy_tcp is a direct port of [rtl_tcp](https://github.com/osmocom/rtl-sdr) for the [airspy](https://airspy.com/).
 
