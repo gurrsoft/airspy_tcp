@@ -1135,7 +1135,7 @@ extern "C" {
 			"Version " VERSION ", " VERSION_DATE "\n\n");
 		printf("Airspy library version %d.%d.%d\n\n", libversion.major_version, libversion.minor_version, libversion.revision);
 
-		if (argc < optind)
+		if (optind < argc)
 			usage();
 
 		r = airspy_open(&dev);
