@@ -139,8 +139,6 @@ extern "C" {
 #endif
 	static pthread_t tcp_worker_thread;
 	static pthread_t command_thread;
-	static pthread_cond_t exit_cond;
-	static pthread_mutex_t exit_cond_lock;
 
 	static pthread_mutex_t ll_mutex;
 	static pthread_cond_t cond;
@@ -1206,13 +1204,10 @@ extern "C" {
 		SetConsoleCtrlHandler((PHANDLER_ROUTINE)sighandler, TRUE);
 #endif
 
-		pthread_mutex_init(&exit_cond_lock, NULL);
 		pthread_mutex_init(&ll_mutex, NULL);
 		pthread_mutex_init(&dev_mutex, NULL);
 		pthread_mutex_init(&resample_mutex, NULL);
-		pthread_mutex_init(&exit_cond_lock, NULL);
 		pthread_cond_init(&cond, NULL);
-		pthread_cond_init(&exit_cond, NULL);
 
 		memset(&local, 0, sizeof(local));
 		local.sin_family = AF_INET;
