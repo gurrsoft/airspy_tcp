@@ -25,6 +25,10 @@ def main():
     ap.add_argument("--freq", type=int, default=100_000_000)
     ap.add_argument("--rate", type=int, default=2_048_000)
     ap.add_argument("--seconds", type=float, default=2.0)
+    ap.add_argument("--settle", type=float, default=1.0,
+                    help="seconds to read-and-discard after SET_SAMPLE_RATE "
+                         "before measuring, so the server's rate switch and "
+                         "resampler startup flush are not counted")
     ap.add_argument("--out", default=None)
     ap.add_argument("--quiet", action="store_true")
     args = ap.parse_args()
@@ -43,6 +47,21 @@ def main():
     # SET_SAMPLE_RATE
     s.sendall(struct.pack(">BI", SET_SAMPLE_RATE, args.rate))
     log(f"sent SET_SAMPLE_RATE {args.rate}")
+
+    # Read-and-discard for the settle window: the server's rate switch and
+    # the resampler's startup flush are consumed but not counted. A plain
+    # sleep would let the server buffer a backlog (llbuf_num transfers) that
+    # the measurement then counts, inflating the measured rate.
+    if args.settle > 0:
+        log(f"draining {args.settle:.2f}s after rate switch (not measured)")
+        drain_end = time.time() + args.settle
+        while time.time() < drain_end:
+            try:
+                buf = s.recv(65536)
+            except (socket.timeout, BrokenPipeError):
+                break
+            if not buf:
+                break
 
     # read some data
     out = args.out
