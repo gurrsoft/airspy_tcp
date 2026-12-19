@@ -192,8 +192,9 @@ extern "C" {
 
 	// Set by the signal handler only: a real shutdown request. Never cleared
 	// between client sessions, so a signal arriving during session teardown
-	// cannot be lost.
-	static volatile int do_exit = 0;
+	// cannot be lost. sig_atomic_t: the only type guaranteed safe to write
+	// from a signal handler.
+	static volatile sig_atomic_t do_exit = 0;
 
 	// Set by a worker thread when its client session ends (socket error or
 	// EOF), to wake the other worker so the session can be torn down. Reset
@@ -223,10 +224,17 @@ extern "C" {
 		exit(1);
 	}
 
+	// Async-signal-safe: only stores to the sig_atomic_t flag. We must not
+	// call pthread_cond_signal() here (it is not async-signal-safe), and we
+	// don't need to: tcp_worker is woken by rx_callback (new data) and by
+	// command_worker (session end); the accept loop and control thread
+	// re-check do_exit on their 1 s select timeouts. On Windows this same
+	// handler is registered via SetConsoleCtrlHandler, where signum is not
+	// meaningful and is ignored.
 	static void sighandler(int signum)
 	{
+		(void)signum;
 		do_exit = 1;
-		pthread_cond_signal(&cond);
 	}
 
 	/**
