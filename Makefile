@@ -53,15 +53,17 @@ test:	tests/test_pick_hw_rate tests/test_iq_resample
 endif
 
 # Integration tests: exercise the live-device server behaviour — stalled-client
-# recovery, signal handling, device release/reopen, and the sample-rate matrix.
-# These require a connected Airspy (unlike `make test`, which is host-only).
-# The binary is built first; the scripts run sequentially and make stops on the
-# first failure. Run any one directly, e.g. ./tests/test_signal_handling.sh.
+# recovery, signal handling, device release/reopen, the sample-rate matrix, and
+# the control-port register reports. These require a connected Airspy (unlike
+# `make test`, which is host-only). The binary is built first; the scripts run
+# sequentially and make stops on the first failure. Run any one directly, e.g.
+# ./tests/test_signal_handling.sh.
 test-integration:	airspy_tcp
 	./tests/test_stall_handling.sh
 	./tests/test_signal_handling.sh
 	./tests/test_release_mode.sh
 	./tests/test_rate_matrix.sh
+	./tests/test_control_client.sh
 
 tests/test_pick_hw_rate:	tests/test_pick_hw_rate.c rate_select.c rate_select.h
 	$(CC) -Wall -O2 -o $@ $< rate_select.c
