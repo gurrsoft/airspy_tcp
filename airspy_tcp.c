@@ -289,7 +289,9 @@ extern "C" {
 	uint16_t airspy_demod_read_reg(void *dev, uint8_t page, uint16_t addr, uint16_t len)
 	{
 		int r;
-		unsigned char data[2];
+		// Zero-initialised: on a transfer failure (r < 0) or a len < 2 read,
+		// reg must not be built from uninitialised stack bytes.
+		unsigned char data[2] = {0};
 
 		uint16_t index = page;
 		uint16_t reg;
