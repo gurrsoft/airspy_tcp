@@ -286,6 +286,15 @@ extern "C" {
 #define CTRL_OUT		(LIBUSB_REQUEST_TYPE_VENDOR | LIBUSB_ENDPOINT_OUT)
 #define CTRL_TIMEOUT	300
 
+// libairspy's struct airspy_device is opaque: there is no public accessor for
+// its libusb_device_handle. The handle lives at a fixed offset (the second
+// 8-byte word) in libairspy's internal struct layout, so this cast relies on
+// that ABI and must be re-verified whenever libairspy changes its struct.
+static libusb_device_handle *tcp_libusb_handle(void *dev)
+{
+	return (libusb_device_handle *)(*((_int64 *)dev + 1));
+}
+
 	uint16_t airspy_demod_read_reg(void *dev, uint8_t page, uint16_t addr, uint16_t len)
 	{
 		int r;
@@ -297,8 +306,7 @@ extern "C" {
 		uint16_t reg;
 		addr = (addr << 8) | 0x20;
 
-		_int64 p = *((_int64*)dev + 1);
-		libusb_device_handle* devh = (libusb_device_handle*)(p);
+		libusb_device_handle* devh = tcp_libusb_handle(dev);
 		r = libusb_control_transfer(devh, CTRL_IN, 0, addr, index, data, len, CTRL_TIMEOUT);
 
 		if (r < 0)
@@ -323,9 +331,7 @@ extern "C" {
 
 		data[1] = val & 0xff;
 
-		_int64 p = *((_int64*)dev +1);
-
-		libusb_device_handle* devh = (libusb_device_handle*)(p);
+		libusb_device_handle* devh = tcp_libusb_handle(dev);
 		r = libusb_control_transfer(devh, CTRL_OUT, 0, addr, index, data, len, CTRL_TIMEOUT );
 
 		if (r < 0)
@@ -362,8 +368,7 @@ extern "C" {
 			//airspy_set_i2c_repeater(dev, 1);
 			//r = airspy_r820t_read(dev, i, &data[i]);
 
-			_int64 p = *((_int64*)dev + 1);
-			libusb_device_handle* devh = (libusb_device_handle*)(p);
+			libusb_device_handle* devh = tcp_libusb_handle(dev);
 			r = libusb_control_transfer(devh, 0xc0, 5, 0, (unsigned short)i, data+ (uint8_t)i,1,0);
 
 			//usleep(1000000);
