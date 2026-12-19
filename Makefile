@@ -69,6 +69,15 @@ tests/test_pick_hw_rate:	tests/test_pick_hw_rate.c rate_select.c rate_select.h
 tests/test_iq_resample:	tests/test_iq_resample.c iq_resample.c iq_resample.h
 	$(CC) -Wall -O2 -I. $(BE_CFLAGS) -o $@ $< iq_resample.c $(BE_LIBS) -lm
 
+# Runtime spot-check of the libairspy struct ABI hack (tests/check_abi.c):
+# verifies the libusb handle extracted via *((_int64*)dev + 1) is a real handle
+# for the Airspy. Requires a connected Airspy; skips (passes) when none is.
+tests/check_abi:	tests/check_abi.c
+	$(CC) -Wall -O2 -o $@ $< `pkg-config --cflags libairspy` `pkg-config --libs libairspy` -lusb-1.0
+
+check-abi:	tests/check_abi
+	./tests/check_abi
+
 # resampling benchmark: complete cross-backend table (host-only, no device
 # needed). The module is single-backend per compilation unit, so the bench
 # source is built once per backend and both binaries exercise the exact
@@ -93,6 +102,6 @@ tests/bench_iq_resample_lsr: tests/bench_iq_resample.c iq_resample.c iq_resample
 
 clean:
 	@\rm -f *.o airspy_tcp tests/test_pick_hw_rate tests/test_iq_resample \
-		tests/bench_iq_resample_soxr tests/bench_iq_resample_lsr
+		tests/bench_iq_resample_soxr tests/bench_iq_resample_lsr tests/check_abi
 
-.PHONY: test test-integration bench
+.PHONY: test test-integration bench check-abi
