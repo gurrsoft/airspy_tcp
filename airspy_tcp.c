@@ -1001,7 +1001,6 @@ extern "C" {
 		int port = 1234;
 		struct sockaddr_in local, remote;
 		int gain = 0;
-		struct llist *curelem, *prev;
 		pthread_attr_t attr;
 		void *status;
 		struct timeval tv = { 1,0 };
@@ -1197,28 +1196,45 @@ extern "C" {
 		pthread_cond_init(&cond, NULL);
 		pthread_cond_init(&exit_cond, NULL);
 
-		// periodically reading the tuner register values; the thread follows the
-		// global device pointer, which may be NULL while the device is released.
-		ctrl_thread_data_t ctrldata = { &dev, port + 1, 500000, addr, &do_exit_thrd_ctrl };
-		pthread_create(&thread_ctrl, NULL, &ctrl_thread_fn, (void *)(&ctrldata));
-
 		memset(&local, 0, sizeof(local));
 		local.sin_family = AF_INET;
 		local.sin_port = htons(port);
 		local.sin_addr.s_addr = inet_addr(addr);
 
 		listensocket = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+		if (listensocket == SOCKET_ERROR) {
+			fprintf(stderr, "socket() failed\n");
+			airspy_close(dev);
+			airspy_exit();
+			return -1;
+		}
 		r = 1;
 		setsockopt(listensocket, SOL_SOCKET, SO_REUSEADDR, (char *)&r, sizeof(int));
 		setsockopt(listensocket, SOL_SOCKET, SO_LINGER, (char *)&ling, sizeof(ling));
-		bind(listensocket, (struct sockaddr *)&local, sizeof(local));
+		if (bind(listensocket, (struct sockaddr *)&local, sizeof(local)) == SOCKET_ERROR) {
+			fprintf(stderr, "bind to %s:%d failed\n", addr, port);
+			closesocket(listensocket);
+			airspy_close(dev);
+			airspy_exit();
+			return -1;
+		}
 
 #ifdef _WIN32
-		ioctlsocket(listensocket, FIONBIO, &blockmode);
+		{
+			u_long blockmode = 1;
+			ioctlsocket(listensocket, FIONBIO, &blockmode);
+		}
 #else
 		r = fcntl(listensocket, F_GETFL, 0);
 		r = fcntl(listensocket, F_SETFL, r | O_NONBLOCK);
 #endif
+
+		// periodically reading the tuner register values; the thread follows the
+		// global device pointer, which may be NULL while the device is released.
+		// Started only after the listen socket is up, so a setup failure above
+		// can leave it uncreated (and therefore unjoined).
+		ctrl_thread_data_t ctrldata = { &dev, port + 1, 500000, addr, &do_exit_thrd_ctrl };
+		pthread_create(&thread_ctrl, NULL, &ctrl_thread_fn, (void *)(&ctrldata));
 
 		printf("Use the device argument 'rtl_tcp=%s:%d' in OsmoSDR "
 			"(gr-osmosdr) source\n"
@@ -1228,7 +1244,10 @@ extern "C" {
 
 		while (1) {
 			printf("listening...\n");
-			listen(listensocket, 1);
+			if (listen(listensocket, 1) == SOCKET_ERROR) {
+				fprintf(stderr, "listen() failed\n");
+				goto out;
+			}
 
 			while (1) {
 				FD_ZERO(&readfds);
@@ -1242,6 +1261,10 @@ extern "C" {
 				else if (r) {
 					rlen = sizeof(remote);
 					client_socket = accept(listensocket, (struct sockaddr *)&remote, &rlen);
+					if (client_socket == SOCKET_ERROR) {
+						fprintf(stderr, "accept() failed\n");
+						continue;
+					}
 					break;
 				}
 			}
@@ -1291,7 +1314,8 @@ extern "C" {
 			r = send(client_socket, (const char *)&dongle_info, sizeof(dongle_info), 0);
 			if (sizeof(dongle_info) != r) {
 				fprintf(stderr, "failed to send dongle information\n");
-				break;
+				closesocket(client_socket);
+				continue;	// one bad client must not kill the server
 			}
 
 			client_gone = 0;	// fresh session for this client
@@ -1306,7 +1330,18 @@ extern "C" {
 			r = airspy_start_rx(dev, rx_callback, NULL);
 			if (r != AIRSPY_SUCCESS) {
 				fprintf(stderr, "airspy_start_rx() failed: %s (%d)\n", airspy_error_name((enum airspy_error)r), r);
-				break;
+				/* The worker threads are already running: wake them so they
+				   exit, join them, then serve the next client instead of
+				   tearing down the whole server. */
+				pthread_mutex_lock(&ll_mutex);
+				client_gone = 1;
+				pthread_cond_signal(&cond);
+				pthread_mutex_unlock(&ll_mutex);
+				pthread_join(tcp_worker_thread, &status);
+				pthread_join(command_thread, &status);
+				closesocket(client_socket);
+				flush_buffers();
+				continue;
 			}
 
 			pthread_join(tcp_worker_thread, &status);
@@ -1319,18 +1354,11 @@ extern "C" {
 			r = airspy_stop_rx(dev);
 			if (r != AIRSPY_SUCCESS) {
 				fprintf(stderr, "airspy_stop_rx() failed: %s (%d)\n", airspy_error_name((enum airspy_error)r), r);
-				break;
+				flush_buffers();
+				continue;	// threads already joined; keep serving
 			}
 
-			curelem = ls_buffer;
-			while (curelem != 0) {
-				prev = curelem;
-				curelem = curelem->next;
-				free(prev->data);
-				free(prev);
-			}
-			ls_buffer = le_buffer = NULL;
-			global_numq = 0;
+			flush_buffers();
 
 			if (release_when_idle && dev != NULL) {
 				airspy_dev_lock();
@@ -1355,11 +1383,19 @@ extern "C" {
 		}
 
 	out:
+		// Stop the control thread first: it reads the device's tuner
+		// registers, so it must be joined before the device is closed.
+		// (The main do_exit flag does not reach this thread; it uses its
+		// own do_exit_thrd_ctrl.)
+		do_exit_thrd_ctrl = 1;
+		pthread_join(thread_ctrl, NULL);
+
 		if (dev != NULL)
 			airspy_close(dev);
 		airspy_exit();
 		closesocket(listensocket);
-		closesocket(client_socket);
+		if (client_socket > 0)	// avoid closing fd 0 when no client connected
+			closesocket(client_socket);
 #ifdef _WIN32
 	WSACleanup();
 #endif

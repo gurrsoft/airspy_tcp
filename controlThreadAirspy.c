@@ -109,19 +109,25 @@ void *ctrl_thread_fn(void *arg)
 	local.sin_addr.s_addr = inet_addr(addr);
 
 	listensocket = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+	if (listensocket == SOCKET_ERROR) {
+		fprintf(stderr, "control thread: socket() failed\n");
+		return NULL;
+	}
 
 	setsockopt(listensocket, SOL_SOCKET, SO_REUSEADDR, (char *)&r, sizeof(int));
 	setsockopt(listensocket, SOL_SOCKET, SO_LINGER, (char *)&ling, sizeof(ling));
 	int retval = bind(listensocket, (struct sockaddr *)&local, sizeof(local));
-	if (retval == SOCKET_ERROR)
-#ifdef _WIN32
-		error = WSAGetLastError();
-#else
-		;
-#endif
+	if (retval == SOCKET_ERROR) {
+		fprintf(stderr, "control thread: bind to port %d failed\n", port);
+		closesocket(listensocket);
+		return NULL;
+	}
 
 #ifdef _WIN32
-	ioctlsocket(listensocket, FIONBIO, &blockmode);
+	{
+		u_long blockmode = 1;
+		ioctlsocket(listensocket, FIONBIO, &blockmode);
+	}
 #else
 	r = fcntl(listensocket, F_GETFL, 0);
 	r = fcntl(listensocket, F_SETFL, r | O_NONBLOCK);
@@ -130,12 +136,11 @@ void *ctrl_thread_fn(void *arg)
 	while (1) {
 		//printf("listening on Control port %d...\n", port);
 		retval = listen(listensocket, 1);
-		if (retval == SOCKET_ERROR)
-#ifdef _WIN32
-			error = WSAGetLastError();
-#else
-			;
-#endif
+		if (retval == SOCKET_ERROR) {
+			fprintf(stderr, "control thread: listen() failed\n");
+			closesocket(listensocket);
+			return NULL;
+		}
 		while (1) {
 			FD_ZERO(&connfds);
 			FD_SET(listensocket, &connfds);
@@ -148,6 +153,10 @@ void *ctrl_thread_fn(void *arg)
 			else if (r) {
 				rlen = sizeof(remote);
 				controlSocket = accept(listensocket, (struct sockaddr *)&remote, &rlen);
+				if (controlSocket == SOCKET_ERROR) {
+					fprintf(stderr, "control thread: accept() failed\n");
+					continue;
+				}
 				break;
 			}
 		}
@@ -163,9 +172,16 @@ void *ctrl_thread_fn(void *arg)
 			continue;
 		}
 
-		usleep(5000000);
+		/* Let the client settle, but stay responsive to shutdown */
+		for (int s = 0; s < 50 && !*do_exit; s++)
+			usleep(100000);
+		if (*do_exit)
+			goto close;
 
 		while (1) {
+			if (*do_exit)
+				goto close;
+
 			struct airspy_device *dev;
 			int result;
 
@@ -216,6 +232,7 @@ sleep:
 		}
 close:
 		if (controlSocket != -1) closesocket(controlSocket);
+		controlSocket = -1;
 		if (*do_exit)
 		{
 			closesocket(listensocket);
