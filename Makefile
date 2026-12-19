@@ -58,11 +58,18 @@ endif
 # `make test`, which is host-only). The binary is built first; the scripts run
 # sequentially and make stops on the first failure. Run any one directly, e.g.
 # ./tests/test_signal_handling.sh.
+# Between suites: after several device open/close cycles the Airspy refuses
+# airspy_open for ~1 s while still being enumerable (lsusb sees it). The gap
+# lets the device settle so the next suite's server does not hit that window.
 test-integration:	airspy_tcp
 	./tests/test_stall_handling.sh
+	sleep 3
 	./tests/test_signal_handling.sh
+	sleep 3
 	./tests/test_release_mode.sh
+	sleep 3
 	./tests/test_rate_matrix.sh
+	sleep 3
 	./tests/test_control_client.sh
 
 tests/test_pick_hw_rate:	tests/test_pick_hw_rate.c rate_select.c rate_select.h
