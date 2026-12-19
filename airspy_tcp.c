@@ -158,6 +158,7 @@ extern "C" {
 	void airspy_dev_unlock(void) { pthread_mutex_unlock(&dev_mutex); }
 
 	static uint32_t fscount, *supported_samplerates;
+	static uint32_t supported_samplerates_cap = 0;	// entries allocated in supported_samplerates
 	static int verbose = 0;		// 0 = quiet, 1 = verbose, 2 = debug traces
 	static int identity = 0;
 	static int ppm_error = 0;
@@ -950,7 +951,8 @@ extern "C" {
 
 	/**
 	 * Read the sample rates supported by the already-opened device.
-	 * The supported_samplerates buffer is allocated on first call and reused.
+	 * The supported_samplerates buffer is (re)allocated on demand so a reopen
+	 * that reports more rates than before cannot overflow it.
 	 */
 	static int read_samplerates(void)
 	{
@@ -960,9 +962,21 @@ extern "C" {
 		if (r != AIRSPY_SUCCESS)
 			return r;
 
-		// one more due to the undocumented 4096000
-		if (supported_samplerates == NULL)
-			supported_samplerates = (uint32_t *)malloc((fscount) * sizeof(uint32_t));
+		// Grow the buffer if this device reports more rates than it holds.
+		// The same device always reports the same count, but a reopen after a
+		// device change could report more, so allocating on demand avoids a
+		// heap overflow. (The undocumented 4096000 is not stored here —
+		// rate_select_build() appends it to its own candidate list.)
+		if (supported_samplerates == NULL || fscount > supported_samplerates_cap) {
+			uint32_t *new_buf = (uint32_t *)malloc((size_t)fscount * sizeof(uint32_t));
+			if (new_buf == NULL) {
+				fprintf(stderr, "read_samplerates: out of memory\n");
+				return AIRSPY_ERROR_NO_MEM;
+			}
+			free(supported_samplerates);	// NULL on the first call: free(NULL) is fine
+			supported_samplerates = new_buf;
+			supported_samplerates_cap = fscount;
+		}
 
 		r = airspy_get_samplerates(dev, supported_samplerates, fscount);
 		return r;
