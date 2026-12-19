@@ -211,6 +211,7 @@ void *ctrl_thread_fn(void *arg)
 			bytessent = 0;
 			bytesleft = len;
 			index = 0;
+			int timeouts = 0;	// consecutive select() timeouts (client not writable)
 
 			while (bytesleft > 0) {
 				FD_ZERO(&writefds);
@@ -219,11 +220,21 @@ void *ctrl_thread_fn(void *arg)
 				tv.tv_usec = 0;
 				r = select(controlSocket + 1, NULL, &writefds, NULL, &tv);
 				if (r) {
+					timeouts = 0;
 					bytessent = send(controlSocket, &txbuf[index], bytesleft, 0);
 					bytesleft -= bytessent;
 					index += bytessent;
+					if (bytessent == SOCKET_ERROR) {
+						goto close;
+					}
 				}
-				if (bytessent == SOCKET_ERROR || *do_exit) {
+				else if (++timeouts >= 10) {
+					// A stalled control client (TCP window full, e.g. network
+					// drop without FIN) would otherwise spin here forever.
+					fprintf(stderr, "Control client stalled (no write-ready for %d s), disconnecting\n", timeouts);
+					goto close;
+				}
+				if (*do_exit) {
 					goto close;
 				}
 			}
