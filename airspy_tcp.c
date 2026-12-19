@@ -649,14 +649,13 @@ extern "C" {
 			return r;
 		}
 
-		for (i = 0; i < fscount; i++)
-		{
-			if ((fs == 2048000u && supported_samplerates[i] == 3000000u) || supported_samplerates[i] == fs)
+		for (i = 0; i < fscount; i++) {
+			if (supported_samplerates[i] == fs)
 				break;
-			if (i >= fscount) {
-				fprintf(stderr, "sample rate %u not supported\n", fs);
-				return AIRSPY_ERROR_INVALID_PARAM;
-			}
+		}
+		if (i >= fscount) {
+			fprintf(stderr, "sample rate %u not supported\n", fs);
+			return AIRSPY_ERROR_INVALID_PARAM;
 		}
 
 		r = airspy_set_samplerate(dev, i);
