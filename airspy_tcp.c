@@ -537,6 +537,7 @@ extern "C" {
 		//struct timeval tp;
 		fd_set writefds;
 		int r = 0;
+		int timeouts = 0;	// consecutive select() timeouts (client not writable)
 
 		while (1) {
 
@@ -563,6 +564,7 @@ extern "C" {
 				tv.tv_usec = 0;
 				r = select(client_socket + 1, NULL, &writefds, NULL, &tv);
 				if (r) {
+					timeouts = 0;
 					bytessent = send(client_socket, &curelem->data[index], bytesleft, 0);
 					bytesleft -= bytessent;
 					index += bytessent;
@@ -577,6 +579,15 @@ extern "C" {
 						client_gone = 1;
 						pthread_exit(NULL);
 					}
+				}
+				else if (++timeouts >= 10) {
+					// A stalled client (TCP window full, e.g. network drop
+					// without FIN) would otherwise spin here forever, and
+					// main joins this thread before serving the next client.
+					fprintf(stderr, "worker socket bye: client stalled (no write-ready for %d s)\n",
+						timeouts);
+					client_gone = 1;
+					pthread_exit(NULL);
 				}
 
 				if (do_exit || client_gone)
