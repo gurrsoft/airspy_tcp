@@ -618,6 +618,10 @@ static libusb_device_handle *tcp_libusb_handle(void *dev)
 #else
 						fprintf(stderr, "worker socket bye due to SOCKET_ERROR : %d\n", errno);
 #endif
+						// Free the element we are mid-send on: the bottom-of-
+						// loop free below is never reached on this exit path.
+						free(curelem->data);
+						free(curelem);
 						client_gone = 1;
 						pthread_exit(NULL);
 					}
@@ -628,6 +632,8 @@ static libusb_device_handle *tcp_libusb_handle(void *dev)
 					// main joins this thread before serving the next client.
 					fprintf(stderr, "worker socket bye: client stalled (no write-ready for %d s)\n",
 						timeouts);
+					free(curelem->data);
+					free(curelem);
 					client_gone = 1;
 					pthread_exit(NULL);
 				}
@@ -636,6 +642,8 @@ static libusb_device_handle *tcp_libusb_handle(void *dev)
 				{
 					printf("worker socket bye due to exit request\n");
 
+					free(curelem->data);
+					free(curelem);
 					pthread_exit(NULL);
 				}
 			}
