@@ -176,10 +176,9 @@ extern "C" {
 	// resampling (-Q)
 	static int resample_quality = -1;	// -1: disabled; 0..3: quality level (iq_quality_t)
 	static iq_resampler *rs_state = NULL;	// NULL: pass-through, no resampling active
-	static double resample_ratio = 1.0;	// client rate / hw rate
 	static uint32_t client_rate = 0;	// rate currently requested by the client
 	static uint32_t hw_rate = 0;		// hardware sample rate actually programmed
-	static pthread_mutex_t resample_mutex;	// guards rs_state/resample_ratio against rate switches
+	static pthread_mutex_t resample_mutex;	// guards rs_state/client_rate against rate switches
 
 	static struct llist *ls_buffer = NULL;
 	static struct llist *le_buffer = NULL;
@@ -820,7 +819,6 @@ static libusb_device_handle *tcp_libusb_handle(void *dev)
 		pthread_mutex_lock(&resample_mutex);
 		old_state = rs_state;
 		rs_state = new_state;		// NULL means pass-through (ratio 1:1)
-		resample_ratio = new_ratio;
 		client_rate = fs;
 		pthread_mutex_unlock(&resample_mutex);
 
@@ -1470,7 +1468,6 @@ static libusb_device_handle *tcp_libusb_handle(void *dev)
 				pthread_mutex_lock(&resample_mutex);
 				iq_resample_destroy(rs_state);
 				rs_state = NULL;
-				resample_ratio = 1.0;
 				client_rate = 0;
 				pthread_mutex_unlock(&resample_mutex);
 			}

@@ -69,8 +69,6 @@ typedef int socklen_t;
 const int REPORT_I2C_REGS = 0x48;   /* periodically report I2C registers */
 
 
-ctrl_thread_data_t ctrl_thread_data;
-
 void *ctrl_thread_fn(void *arg)
 {
 
