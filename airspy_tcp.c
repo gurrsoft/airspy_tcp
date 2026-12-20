@@ -1116,6 +1116,10 @@ static libusb_device_handle *tcp_libusb_handle(void *dev)
 		pthread_attr_t attr;
 		void *status;
 		struct timeval tv = { 1,0 };
+		// SO_LINGER {1, 0}: on close(), any queued data is discarded and an
+		// RST is sent instead of a graceful FIN — close() never blocks on a
+		// stalled client. (No-op on the listen socket, which has no queued
+		// data; set for symmetry.)
 		struct linger ling = { 1,0 };
 		SOCKET listensocket;
 		socklen_t rlen;

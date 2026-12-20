@@ -76,6 +76,9 @@ void *ctrl_thread_fn(void *arg)
 	unsigned char txbuf [NUM_I2C_REGISTERS+3]; //1 command, 2 length
 	int r = 1;
 	struct timeval tv = { 1,0 };
+	// SO_LINGER {1, 0}: on close(), queued data is discarded and an RST is
+	// sent instead of a graceful FIN — close() never blocks on a stalled
+	// client. See the same option in airspy_tcp.c.
 	struct linger ling = { 1,0 };
 	SOCKET listensocket;
 	SOCKET controlSocket = -1;
