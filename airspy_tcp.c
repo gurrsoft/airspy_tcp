@@ -197,6 +197,12 @@ extern "C" {
 	// worker-driven session ends never look like shutdown requests.
 	static volatile int client_gone = 0;
 
+	// Set when the device's rx stream is running. command_worker owns the
+	// rx stream: it starts it at thread start and stops/restarts it on
+	// hardware-rate switches; main() only stops it at session end (guarded
+	// by this flag). Keeps start/stop calls from ever racing or doubling.
+	static int rx_active = 0;
+
 
 
 	void usage(void)
@@ -718,6 +724,7 @@ static libusb_device_handle *tcp_libusb_handle(void *dev)
 
 	static int set_freq(uint32_t f)
 	{
+		if (verbose) printf("tuning to %u Hz\n", f);
 		frequencyHz = f;
 		int r;
 		uint32_t ff;
@@ -786,14 +793,18 @@ static libusb_device_handle *tcp_libusb_handle(void *dev)
 		if (want_hw != hw_rate) {
 			printf("switching hw sample rate %u -> %u\n", hw_rate, want_hw);
 
+			// This thread owns the rx stream (command_worker started it),
+			// so the stop/switch/restart below is fully sequential — no
+			// other thread touches rx while a rate switch is in progress.
 			r = airspy_stop_rx(dev);
 			if (r != AIRSPY_SUCCESS)
 				fprintf(stderr, "airspy_stop_rx() failed: %s (%d)\n", airspy_error_name((enum airspy_error)r), r);
+			else
+				rx_active = 0;
 
 			r = set_samplerate(want_hw);
 			if (r != AIRSPY_SUCCESS) {
 				fprintf(stderr, "hw sample rate switch to %u failed, staying at %u\n", want_hw, hw_rate);
-				airspy_start_rx(dev, rx_callback, NULL);
 				iq_resample_destroy(new_state);
 				return;
 			}
@@ -801,6 +812,8 @@ static libusb_device_handle *tcp_libusb_handle(void *dev)
 			r = airspy_start_rx(dev, rx_callback, NULL);
 			if (r != AIRSPY_SUCCESS)
 				fprintf(stderr, "airspy_start_rx() failed: %s (%d)\n", airspy_error_name((enum airspy_error)r), r);
+			else
+				rx_active = 1;
 		}
 
 		// atomic swap of resampler + ratio
@@ -831,6 +844,24 @@ static libusb_device_handle *tcp_libusb_handle(void *dev)
 		struct timeval tv = { 1, 0 };
 		int r = 0;
 		unsigned int tmp;
+		uint32_t pending_freq = 0;	// latest requested frequency, tuned lazily
+		int pending_freq_set = 0;	// a frequency/ppm change awaits application
+
+		// This thread exclusively owns the rx stream: it starts it here and
+		// stops/restarts it on hardware-rate switches (resample_set_rate).
+		// main() only joins and stops the stream at session end. Starting it
+		// here — rather than in main before spawning the threads — removes
+		// the race where a client's early SET_SAMPLE_RATE could switch the
+		// rate while main was still calling airspy_start_rx (AIRSPY_ERROR_BUSY).
+		printf("start rx\n");
+		r = airspy_start_rx(dev, rx_callback, NULL);
+		if (r != AIRSPY_SUCCESS) {
+			fprintf(stderr, "airspy_start_rx() failed: %s (%d)\n", airspy_error_name((enum airspy_error)r), r);
+			client_gone = 1;
+			pthread_cond_signal(&cond);	// wake tcp_worker so the session tears down
+			pthread_exit(NULL);
+		}
+		rx_active = 1;
 
 		while (1) {
 			left = sizeof(cmd);
@@ -876,7 +907,13 @@ static libusb_device_handle *tcp_libusb_handle(void *dev)
 			switch (cmd.cmd) {
 			case SET_FREQUENCY://0x01
 				if (verbose) printf("set freq %d\n", ntohl(cmd.param));
-				set_freq(ntohl(cmd.param));
+				// Defer the tune: record the latest frequency and apply it once
+				// the command stream goes quiet (drain check below). This keeps
+				// rapid tuning bursts (e.g. sdr++ mouse-drag) from each paying
+				// the full airspy_set_freq cost.
+				pending_freq = ntohl(cmd.param);
+				pending_freq_set = 1;
+				frequencyHz = pending_freq;
 				break;
 			case SET_SAMPLE_RATE://0x02
 				if (verbose) printf("set sample rate : %d\n", ntohl(cmd.param));
@@ -894,7 +931,8 @@ static libusb_device_handle *tcp_libusb_handle(void *dev)
 			case SET_FREQUENCY_CORRECTION://0x05
 				if (verbose) printf("set freq correction %d\n", ntohl(cmd.param));
 				ppm_error = -ntohl(cmd.param);
-				set_freq(frequencyHz);
+				pending_freq = frequencyHz;
+				pending_freq_set = 1;
 				break;
 			case SET_IF_STAGE:
 				if (verbose) printf("set if stage gain %d : not implemented\n", ntohl(cmd.param));
@@ -944,13 +982,29 @@ static libusb_device_handle *tcp_libusb_handle(void *dev)
 			case SET_FREQUENCYCORRECTION_PPM100: // 0x4a
 				if (verbose) printf("set freq correction ppm*100: %d\n", ntohl(cmd.param));
 				ppm_error100 = -ntohl(cmd.param);
-				set_freq(frequencyHz);
+				pending_freq = frequencyHz;
+				pending_freq_set = 1;
 				break;
 #endif
 			default:
 				break;
 			}
 			cmd.cmd = 0xff;
+
+			// Coalesce rapid frequency changes: if more commands are already
+			// buffered, keep reading them instead of tuning now. Apply the
+			// collected tune once the socket goes quiet, so a burst of small
+			// steps results in a single airspy_set_freq instead of one per step.
+			FD_ZERO(&readfds);
+			FD_SET(client_socket, &readfds);
+			tv.tv_sec = 0;
+			tv.tv_usec = 0;
+			if (select(client_socket + 1, &readfds, NULL, NULL, &tv) > 0)
+				continue;	// more commands pending — don't tune yet
+			if (pending_freq_set && !do_exit && !client_gone) {
+				set_freq(pending_freq);
+				pending_freq_set = 0;
+			}
 		}
 	}
 
@@ -1376,6 +1430,7 @@ static libusb_device_handle *tcp_libusb_handle(void *dev)
 			}
 
 			client_gone = 0;	// fresh session for this client
+			rx_active = 0;		// command_worker will start rx for this session
 
 			pthread_attr_init(&attr);
 			pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_JOINABLE);
@@ -1383,36 +1438,23 @@ static libusb_device_handle *tcp_libusb_handle(void *dev)
 			r = pthread_create(&command_thread, &attr, command_worker, NULL);
 			pthread_attr_destroy(&attr);
 
-			printf("start rx\n");
-			r = airspy_start_rx(dev, rx_callback, NULL);
-			if (r != AIRSPY_SUCCESS) {
-				fprintf(stderr, "airspy_start_rx() failed: %s (%d)\n", airspy_error_name((enum airspy_error)r), r);
-				/* The worker threads are already running: wake them so they
-				   exit, join them, then serve the next client instead of
-				   tearing down the whole server. */
-				pthread_mutex_lock(&ll_mutex);
-				client_gone = 1;
-				pthread_cond_signal(&cond);
-				pthread_mutex_unlock(&ll_mutex);
-				pthread_join(tcp_worker_thread, &status);
-				pthread_join(command_thread, &status);
-				closesocket(client_socket);
-				flush_buffers();
-				continue;
-			}
+			// rx is started (and owned) by command_worker itself; main only
+			// joins the threads and stops the stream below.
 
 			pthread_join(tcp_worker_thread, &status);
 			pthread_join(command_thread, &status);
 
 			closesocket(client_socket);
 
-			printf("stop rx\n");
-
-			r = airspy_stop_rx(dev);
-			if (r != AIRSPY_SUCCESS) {
-				fprintf(stderr, "airspy_stop_rx() failed: %s (%d)\n", airspy_error_name((enum airspy_error)r), r);
-				flush_buffers();
-				continue;	// threads already joined; keep serving
+			if (rx_active) {
+				printf("stop rx\n");
+				r = airspy_stop_rx(dev);
+				if (r != AIRSPY_SUCCESS) {
+					fprintf(stderr, "airspy_stop_rx() failed: %s (%d)\n", airspy_error_name((enum airspy_error)r), r);
+					flush_buffers();
+					continue;	// threads already joined; keep serving
+				}
+				rx_active = 0;
 			}
 
 			flush_buffers();
