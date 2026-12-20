@@ -1404,7 +1404,6 @@ static libusb_device_handle *tcp_libusb_handle(void *dev)
 					continue;
 				}
 
-				started = 0;	// fresh session: read all tuner registers again
 				airspy_dev_unlock();
 			}
 
@@ -1431,6 +1430,7 @@ static libusb_device_handle *tcp_libusb_handle(void *dev)
 
 			client_gone = 0;	// fresh session for this client
 			rx_active = 0;		// command_worker will start rx for this session
+			started = 0;		// fresh session: read all tuner registers again
 
 			pthread_attr_init(&attr);
 			pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_JOINABLE);
