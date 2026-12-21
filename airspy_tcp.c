@@ -499,6 +499,9 @@ static libusb_device_handle *tcp_libusb_handle(void *dev)
 			}
 		}
 
+		if (rpt == NULL)
+			return;	// no width branch matched: nothing to enqueue
+
 		pthread_mutex_lock(&ll_mutex);
 
 		if (ls_buffer == NULL) {
@@ -1213,8 +1216,12 @@ static libusb_device_handle *tcp_libusb_handle(void *dev)
 				dshift = atoi(optarg);
 				break;
 			case 'W':
-				printf("Bit width %d selected.\n", atoi(optarg));
 				BitWidth = atoi(optarg);
+				if (BitWidth < 0 || BitWidth > 2) {
+					fprintf(stderr, "invalid sample width %d (use 0=4bit, 1=8bit or 2=16bit)\n", BitWidth);
+					usage();
+				}
+				printf("Bit width %d selected.\n", BitWidth);
 				break;
 			case 'v':
 				verbose++;
