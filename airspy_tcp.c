@@ -202,6 +202,18 @@ extern "C" {
 	// by this flag). Keeps start/stop calls from ever racing or doubling.
 	static int rx_active = 0;
 
+	// Mark the client session as gone and wake tcp_worker. The flag must be
+	// set under ll_mutex: tcp_worker evaluates its wait predicate under that
+	// mutex, and a signal sent without the lock can be lost if it lands
+	// between the predicate check and cond_wait registration. Without that
+	// wake-up the worker (and the pthread_join in main) can block forever.
+	static void mark_client_gone(void)
+	{
+		pthread_mutex_lock(&ll_mutex);
+		client_gone = 1;
+		pthread_mutex_unlock(&ll_mutex);
+		pthread_cond_signal(&cond);
+	}
 
 
 	void usage(void)
@@ -863,8 +875,7 @@ static libusb_device_handle *tcp_libusb_handle(void *dev)
 		r = airspy_start_rx(dev, rx_callback, NULL);
 		if (r != AIRSPY_SUCCESS) {
 			fprintf(stderr, "airspy_start_rx() failed: %s (%d)\n", airspy_error_name((enum airspy_error)r), r);
-			client_gone = 1;
-			pthread_cond_signal(&cond);	// wake tcp_worker so the session tears down
+			mark_client_gone();	// wake tcp_worker so the session tears down
 			pthread_exit(NULL);
 		}
 		rx_active = 1;
@@ -886,8 +897,7 @@ static libusb_device_handle *tcp_libusb_handle(void *dev)
 #else
 						fprintf(stderr, "comm socket error : %d\n", errno);
 #endif
-						client_gone = 1;
-						pthread_cond_signal(&cond);	// wake tcp_worker if it is waiting
+						mark_client_gone();	// wake tcp_worker if it is waiting
 						pthread_exit(NULL);
 					}
 					if (received == 0) {
@@ -895,16 +905,14 @@ static libusb_device_handle *tcp_libusb_handle(void *dev)
 						// loop explicitly: left would never shrink and we
 						// would spin forever on the EOF.
 						printf("comm recv bye (client closed)\n");
-						client_gone = 1;
-						pthread_cond_signal(&cond);
+						mark_client_gone();
 						pthread_exit(NULL);
 					}
 					left -= received;
 				}
 				if (do_exit || client_gone) {
 					printf("comm recv bye\n");
-					client_gone = 1;
-					pthread_cond_signal(&cond);
+					mark_client_gone();
 					pthread_exit(NULL);
 				}
 			}
