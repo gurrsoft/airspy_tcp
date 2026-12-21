@@ -386,7 +386,10 @@ static libusb_device_handle *tcp_libusb_handle(void *dev)
 			//r = airspy_r820t_read(dev, i, &data[i]);
 
 			libusb_device_handle* devh = tcp_libusb_handle(dev);
-			r = libusb_control_transfer(devh, 0xc0, 5, 0, (unsigned short)i, data+ (uint8_t)i,1,0);
+			// CTRL_TIMEOUT, not 0 (wait forever): the control thread holds
+			// dev_mutex across this loop, so an indefinite wait on a stalled
+			// device would block device reopen (-r mode) and shutdown forever.
+			r = libusb_control_transfer(devh, 0xc0, 5, 0, (unsigned short)i, data+ (uint8_t)i, 1, CTRL_TIMEOUT);
 
 			//usleep(1000000);
 			if (r != AIRSPY_SUCCESS+1)
