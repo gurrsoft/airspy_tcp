@@ -11,36 +11,40 @@
 
 PORT=${PORT:-1250}
 SECS=${SECS:-6}
+TMP=tests/tmp			# local scratch dir, created per run and removed on exit
+mkdir -p "$TMP"
 
 cleanup() {
 	[ -n "$pid" ] && kill "$pid" 2>/dev/null
 	wait "$pid" 2>/dev/null
 	pid=
 }
-trap cleanup EXIT
+# cleanup() also runs between test cases, so the scratch dir is only
+# removed by the exit trap, not by cleanup itself
+trap 'cleanup; rm -rf "$TMP"' EXIT
 
 run_test() {
 	local desc="$1"; local rate="$2"; shift 2
 	cleanup
 	sleep 1		# give the previous server time to release the USB device
 	stdbuf -oL -eL ./airspy_tcp -v -Q 2 -p "$PORT" -f 100000000 "$@" \
-		> /tmp/mt_srv.log 2>&1 &
+		> "$TMP"/mt_srv.log 2>&1 &
 	pid=$!
 	sleep 2
 
 	local out
 	out=$(python3 tests/rtlsdr_client.py --port "$PORT" --freq 100000000 \
-		--rate "$rate" --seconds "$SECS" --out /tmp/mt_cap.int8 2>&1)
+		--rate "$rate" --seconds "$SECS" --out "$TMP"/mt_cap.int8 2>&1)
 	local measured
 	measured=$(echo "$out" | grep -oE '[0-9.]+ kS/s' | head -1)
 	local srv
-	srv=$(grep -E "switching hw sample rate|resampling |not supported|warning: upsampling|failed" /tmp/mt_srv.log | tr '\n' '; ')
+	srv=$(grep -E "switching hw sample rate|resampling |not supported|warning: upsampling|failed" "$TMP"/mt_srv.log | tr '\n' '; ')
 	[ -z "$measured" ] && measured="NO DATA"
 
 	printf "%-42s req=%-8s got=%-14s | %s\n" "$desc" "$rate" "$measured" "$srv"
 	if [ -z "$measured" ]; then
 		echo "  client output: $out"
-		echo "  server log tail: $(tail -3 /tmp/mt_srv.log | tr '\n' ' ')"
+		echo "  server log tail: $(tail -3 "$TMP"/mt_srv.log | tr '\n' ' ')"
 	fi
 }
 

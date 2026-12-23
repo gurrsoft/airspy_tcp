@@ -20,4 +20,5 @@ build.sh
 
 # scratch/debug artifacts
 tmp/
+tests/tmp/
 PROGRESS.md

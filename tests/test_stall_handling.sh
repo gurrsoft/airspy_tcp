@@ -8,14 +8,14 @@
 # Integration test: requires a live Airspy device (like the other tests/*).
 PORT=1234
 PASS=0; FAIL=0
-TMP=tmp                      # local scratch dir (gitignored), not /tmp
+TMP=tests/tmp                      # local scratch dir, created per run and removed on exit
 mkdir -p "$TMP"
 LOG="$TMP/stall_test.log"
 
 srv_up() { stdbuf -oL -eL ./airspy_tcp -v -p $PORT -f 100000000 > "$LOG" 2>&1 & echo $!; }
 wait_ready() { for i in $(seq 1 20); do ss -tln 2>/dev/null | grep -q ":$PORT " && return 0; sleep 0.3; done; return 1; }
 
-cleanup() { [ -n "$pid" ] && kill -TERM "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; }
+cleanup() { [ -n "$pid" ] && kill -TERM "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; rm -rf "$TMP"; }
 trap cleanup EXIT
 
 echo "A) stalled client is dropped and the server recovers"

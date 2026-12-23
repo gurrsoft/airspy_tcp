@@ -2,8 +2,12 @@
 # Verify the do_exit/client_gone fix: signals must never be swallowed.
 PORT=1270
 PASS=0; FAIL=0
+TMP=tests/tmp                      # local scratch dir, created per run and removed on exit
+mkdir -p "$TMP"
+cleanup() { rm -rf "$TMP"; }
+trap cleanup EXIT
 
-srv_up() { stdbuf -oL -eL ./airspy_tcp -v -p $PORT -f 100000000 > /tmp/sig_test.log 2>&1 & echo $!; }
+srv_up() { stdbuf -oL -eL ./airspy_tcp -v -p $PORT -f 100000000 > "$TMP"/sig_test.log 2>&1 & echo $!; }
 wait_ready() { for i in $(seq 1 20); do ss -tln 2>/dev/null | grep -q ":$PORT " && return 0; sleep 0.3; done; return 1; }
 
 echo "A) SIGTERM on idle server"
