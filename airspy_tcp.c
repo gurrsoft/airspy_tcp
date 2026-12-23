@@ -558,8 +558,13 @@ static libusb_device_handle *tcp_libusb_handle(void *dev)
 
 		out_cap = iq_resample_out_capacity(rs_state, in_frames);
 		if (out_cap * 2 > iq16_cap) {
-			iq16 = (short*) realloc(iq16, (size_t)out_cap * 2 * sizeof(short));
-			if (iq16 == NULL) return;
+			// Realloc into a temp pointer: on failure the old buffer and
+			// iq16_cap must stay intact, otherwise iq16 becomes NULL while
+			// iq16_cap keeps the old (large) capacity and a later call
+			// skips the grow check and writes through NULL.
+			short *p = (short*) realloc(iq16, (size_t)out_cap * 2 * sizeof(short));
+			if (p == NULL) return;
+			iq16 = p;
 			iq16_cap = out_cap * 2;
 		}
 
