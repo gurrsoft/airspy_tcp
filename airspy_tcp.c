@@ -884,6 +884,15 @@ static libusb_device_handle *tcp_libusb_handle(void *dev)
 		// rate while main was still calling airspy_start_rx (AIRSPY_ERROR_BUSY).
 		printf("start rx\n");
 		r = airspy_start_rx(dev, rx_callback, NULL);
+		if (r == AIRSPY_ERROR_BUSY) {
+			// A previous session's stop_rx may have failed, leaving rx running.
+			// Stop the stale stream and retry once instead of killing this
+			// session outright.
+			fprintf(stderr, "rx already running, stopping stale stream and retrying\n");
+			r = airspy_stop_rx(dev);
+			if (r == AIRSPY_SUCCESS)
+				r = airspy_start_rx(dev, rx_callback, NULL);
+		}
 		if (r != AIRSPY_SUCCESS) {
 			fprintf(stderr, "airspy_start_rx() failed: %s (%d)\n", airspy_error_name((enum airspy_error)r), r);
 			mark_client_gone();	// wake tcp_worker so the session tears down
@@ -1485,6 +1494,23 @@ static libusb_device_handle *tcp_libusb_handle(void *dev)
 				if (r != AIRSPY_SUCCESS) {
 					fprintf(stderr, "airspy_stop_rx() failed: %s (%d)\n", airspy_error_name((enum airspy_error)r), r);
 					flush_buffers();
+					// rx may still be running and the device state is
+					// untrusted: close it so the next session reopens fresh
+					// (the dev == NULL path at the top of the loop). Keeping
+					// it and just continuing would leave the next session's
+					// airspy_start_rx hitting AIRSPY_ERROR_BUSY.
+					airspy_dev_lock();
+					airspy_close(dev);
+					dev = NULL;
+					airspy_dev_unlock();
+
+					// reset the resampler: the next client configures it again
+					// (same as the release-when-idle path below)
+					pthread_mutex_lock(&resample_mutex);
+					iq_resample_destroy(rs_state);
+					rs_state = NULL;
+					client_rate = 0;
+					pthread_mutex_unlock(&resample_mutex);
 					continue;	// threads already joined; keep serving
 				}
 				rx_active = 0;
