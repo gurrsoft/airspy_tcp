@@ -732,10 +732,6 @@ static libusb_device_handle *tcp_libusb_handle(void *dev)
 	{
 		int r, i;
 
-		//test
-		if (fs == 2048000)
-			fs = 4096000;
-
 		// undocumented case
 		if (fs == 4096000)
 		{
