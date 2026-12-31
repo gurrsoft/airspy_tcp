@@ -12,8 +12,11 @@ wait_ready() { for i in $(seq 1 20); do ss -tln 2>/dev/null | grep -q ":$PORT " 
 
 echo "A) SIGTERM on idle server"
 pid=$(srv_up); wait_ready
-kill -TERM $pid; sleep 2
-if ps -p $pid >/dev/null 2>&1; then echo "  FAIL: still alive"; FAIL=$((FAIL+1)); else echo "  OK: exited"; PASS=$((PASS+1)); fi
+kill -TERM $pid
+# poll for exit instead of a fixed sleep
+ok=0
+for j in $(seq 1 10); do ps -p $pid >/dev/null 2>&1 || { ok=1; break; }; sleep 0.3; done
+if [ $ok = 1 ]; then echo "  OK: exited"; PASS=$((PASS+1)); else echo "  FAIL: still alive"; FAIL=$((FAIL+1)); fi
 wait $pid 2>/dev/null
 
 echo "B) SIGTERM immediately after client disconnect (the race)"

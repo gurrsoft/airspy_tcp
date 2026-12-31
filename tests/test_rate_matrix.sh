@@ -10,9 +10,11 @@
 # relevant server log lines (hw rate switch, resampling ratio, errors).
 
 PORT=${PORT:-1250}
-SECS=${SECS:-6}
+SECS=${SECS:-3}		# 3 s is plenty for the +/-1% rate assertions; override for longer captures
 TMP=tests/tmp			# local scratch dir, created per run and removed on exit
 mkdir -p "$TMP"
+
+wait_ready() { for i in $(seq 1 20); do ss -tln 2>/dev/null | grep -q ":$PORT " && return 0; sleep 0.3; done; return 1; }
 
 cleanup() {
 	[ -n "$pid" ] && kill "$pid" 2>/dev/null
@@ -30,7 +32,7 @@ run_test() {
 	stdbuf -oL -eL ./airspy_tcp -v -Q 2 -p "$PORT" -f 100000000 "$@" \
 		> "$TMP"/mt_srv.log 2>&1 &
 	pid=$!
-	sleep 2
+	wait_ready
 
 	local out
 	out=$(python3 tests/rtlsdr_client.py --port "$PORT" --freq 100000000 \
