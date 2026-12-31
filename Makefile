@@ -85,6 +85,8 @@ test-integration:	airspy_tcp
 	./tests/test_rate_matrix.sh
 	sleep 3
 	./tests/test_control_client.sh
+	sleep 3
+	./tests/test_gain_handling.sh
 
 tests/test_pick_hw_rate:	tests/test_pick_hw_rate.c rate_select.c rate_select.h
 	$(CC) -Wall -O2 -o $@ $< rate_select.c
