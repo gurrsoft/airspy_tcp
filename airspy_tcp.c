@@ -165,7 +165,6 @@ extern "C" {
 	static int ppm_error100 = 0;	//ppm error * 100
 	static int frequencyHz = 100000000;
 	static int BitWidth = 1; // 8-Bit default
-	static int dshift = 1;
 
 	static int enable_biastee = 0;
 	static int global_numq = 0;
@@ -227,7 +226,6 @@ extern "C" {
 			"\t[-n max number of linked list buffer to keep ]\n"
 			"\t[-T enable bias-T ]\n"
 			"\t[-P ppm_error (default: 0) ]\n"
-			//"\t[-D g digital shift (default : 1) ]\n"
 			"\t[-W sample width 0=4bit, 1=8bit, 2=16bit (default: 1)]\n"
 			"\t[-A use alternate identity Airspy in protocol header (default: RTL-SDR)]\n"
 			"\t[-r release the device when no clients are connected (reopen on each client) ]\n"
@@ -1243,7 +1241,11 @@ static libusb_device_handle *tcp_libusb_handle(void *dev)
 				enable_biastee = 1;
 				break;
 			case 'D':
-				dshift = atoi(optarg);
+				// rtl_tcp's -D means direct sampling, not "digital shift"
+				// (the dead dshift variable in upstream sdr_tcpip was never
+				// wired to anything). libairspy has no direct sampling for
+				// the R820T either; reject instead of silently ignoring.
+				printf("Parameter D not supported.\n");
 				break;
 			case 'W':
 				BitWidth = atoi(optarg);
