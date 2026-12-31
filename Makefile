@@ -33,7 +33,21 @@ else
 $(error invalid BACKEND '$(BACKEND)' (use auto, soxr, samplerate or none))
 endif
 
-CFLAGS = -D_GNU_SOURCE -Wall -O2 -pthread  `pkg-config --cflags libairspy` $(BE_CFLAGS)
+# Optional protocol extension: SET_FREQUENCYCORRECTION_PPM100 (command 0x4a,
+# fine-grained frequency correction in ppm*100). Enabled by default; build
+# with `make PPM100=0` to omit it. The macro value itself lives in
+# airspy_tcp.h (#if PPM100 -> #define ... 0x4a). NOTE: object files don't
+# track this flag - run `make clean` before switching.
+PPM100 ?= 1
+ifeq ($(PPM100),1)
+PPM100_CFLAGS = -DPPM100=1
+else ifeq ($(PPM100),0)
+PPM100_CFLAGS =
+else
+$(error invalid PPM100 '$(PPM100)' (use 0 or 1))
+endif
+
+CFLAGS = -D_GNU_SOURCE -Wall -O2 -pthread  `pkg-config --cflags libairspy` $(BE_CFLAGS) $(PPM100_CFLAGS)
 LDLIBS = -lm -pthread  `pkg-config --libs libairspy` $(BE_LIBS) -lusb-1.0
 
 airspy_tcp:	airspy_tcp.o controlThreadAirspy.o rate_select.o iq_resample.o

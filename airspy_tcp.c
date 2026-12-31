@@ -765,20 +765,22 @@ static libusb_device_handle *tcp_libusb_handle(void *dev)
 
 	static int set_freq(uint32_t f)
 	{
-		if (verbose) printf("tuning to %u Hz\n", f);
 		frequencyHz = f;
-		int r;
-		uint32_t ff;
 
-		ff = (uint32_t)((float)f*(1.0 + (float)ppm_error / 1e6));
-		r = airspy_set_freq(dev, ff);
-		if (r != AIRSPY_SUCCESS)
-			fprintf(stderr, "Set frequency %u failed: %s (%d)\n", ff, airspy_error_name((enum airspy_error)r), r);
-
-		usleep(100000);
-
-		ff = (uint32_t)((float)f*(1.0 + (float)ppm_error100 / 1e8));
-		r = airspy_set_freq(dev, ff);
+		// Both ppm corrections apply in a single airspy_set_freq: ppm_error
+		// is integer ppm (-P or command 0x05), ppm_error100 is ppm*100
+		// (command 0x4a, optional build feature). The original code issued
+		// two absolute tune calls back to back, so the second one - which
+		// stays 0 while 0x4a is disabled - cancelled the first correction.
+		const double ppm = (double)ppm_error / 1e6 + (double)ppm_error100 / 1e8;
+		uint32_t ff = (uint32_t)((double)f * (1.0 + ppm));
+		if (verbose) {
+			if (ppm_error || ppm_error100)
+				printf("tuning to %u Hz (requested %u Hz + %+.0f Hz ppm correction)\n", ff, f, (double)ff - (double)f);
+			else
+				printf("tuning to %u Hz\n", f);
+		}
+		int r = airspy_set_freq(dev, ff);
 		if (r != AIRSPY_SUCCESS)
 			fprintf(stderr, "Set frequency %u failed: %s (%d)\n", ff, airspy_error_name((enum airspy_error)r), r);
 
@@ -1023,7 +1025,7 @@ static libusb_device_handle *tcp_libusb_handle(void *dev)
 				//	printf("set to lower sideband\n");
 				//rtlsdr_set_tuner_sideband(dev, tmp);
 				break;
-#ifdef SET_FREQUENCYCORRECTION_PPM100
+#if PPM100
 			case SET_FREQUENCYCORRECTION_PPM100: // 0x4a
 				if (verbose) printf("set freq correction ppm*100: %d\n", ntohl(cmd.param));
 				ppm_error100 = -ntohl(cmd.param);

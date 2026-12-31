@@ -72,6 +72,15 @@ enum RTL_TCP_COMMANDS {
                                          * the bandwidth (from SET_TUNER_BANDWIDTH)
                                          * is set to be centered at given IF frequency */
     SET_SIDEBAND              = 0x46,	/* Mixer Sideband for R820T */
+#if PPM100
+ /*
+ * The optional SET_FREQUENCYCORRECTION_PPM100 entry is gated on the PPM100
+ * build flag (Makefile: 1 by default, 0 omits it; object files don't track
+ * the flag, run make clean when switching). It cannot be a #define of the
+ * same name: that would replace the enumerator identifier itself.
+ */
+    SET_FREQUENCYCORRECTION_PPM100 = 0x4a,	/* frequency correction in ppm*100 */
+#endif
 };
 typedef struct
 {
