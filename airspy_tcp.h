@@ -20,6 +20,8 @@
 #ifndef __RTL_TCP_H
 #define __RTL_TCP_H
 
+#include <signal.h>	/* sig_atomic_t: control-thread exit flag in ctrl_thread_data_t */
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -90,7 +92,7 @@ typedef struct
 	SOCKET port;
 	int wait;
 	char *addr;
-	int* pDoExit;
+	volatile sig_atomic_t* pDoExit;	// written by main while this thread polls it
 }
 ctrl_thread_data_t;
 void *ctrl_thread_fn(void *arg);

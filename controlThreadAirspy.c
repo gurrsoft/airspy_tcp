@@ -96,7 +96,7 @@ void *ctrl_thread_fn(void *arg)
 	int port = data->port;
 	int wait = data->wait;
 	char *addr = data->addr;
-	int* do_exit = data->pDoExit;
+	volatile sig_atomic_t* do_exit = data->pDoExit;
 
 	memset(reg_values, 0, NUM_I2C_REGISTERS);
 

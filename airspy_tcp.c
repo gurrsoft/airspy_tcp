@@ -376,7 +376,9 @@ static libusb_device_handle *tcp_libusb_handle(void *dev)
 	}
 
 
-	static int started = 0;
+	// Written by main (reset per session) and read by the control thread;
+	// volatile so every poll reloads it instead of caching in a register.
+	static volatile sig_atomic_t started = 0;
 
 	int airspy_get_tuner_register(struct airspy_device *dev, uint8_t* data, int len)
 	{
@@ -1175,7 +1177,7 @@ static libusb_device_handle *tcp_libusb_handle(void *dev)
 		fd_set readfds;
 		dongle_info_t dongle_info;
 		pthread_t thread_ctrl; //-cs- for periodically reading the register values
-		int do_exit_thrd_ctrl = 0;
+		volatile sig_atomic_t do_exit_thrd_ctrl = 0;	// polled by the control thread
 		verbose = 0;	// quiet by default; -v = verbose, -v -v = debug traces
 
 #ifdef _WIN32
