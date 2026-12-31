@@ -240,14 +240,27 @@ extern "C" {
 	// call pthread_cond_signal() here (it is not async-signal-safe), and we
 	// don't need to: tcp_worker is woken by rx_callback (new data) and by
 	// command_worker (session end); the accept loop and control thread
-	// re-check do_exit on their 1 s select timeouts. On Windows this same
-	// handler is registered via SetConsoleCtrlHandler, where signum is not
-	// meaningful and is ignored.
+	// re-check do_exit on their 1 s select timeouts. On Windows a
+	// BOOL(DWORD) wrapper (console_ctrl_handler below) calls this from
+	// SetConsoleCtrlHandler, where signum is not meaningful and is ignored.
 	static void sighandler(int signum)
 	{
 		(void)signum;
 		do_exit = 1;
 	}
+
+#ifdef _WIN32
+	// SetConsoleCtrlHandler expects a PHANDLER_ROUTINE, i.e. BOOL(DWORD).
+	// sighandler is void(int): casting it would be an ABI mismatch (the
+	// caller would read a garbage return value as the "handled" flag).
+	// Returning TRUE tells Windows the event was handled.
+	static BOOL console_ctrl_handler(DWORD ctrlType)
+	{
+		(void)ctrlType;
+		sighandler(0);
+		return TRUE;
+	}
+#endif
 
 	/**
 	uint16_t rtlsdr_demod_read_reg(airspy_device *dev, uint8_t page, uint16_t addr, uint8_t len)
@@ -1144,7 +1157,7 @@ static libusb_device_handle *tcp_libusb_handle(void *dev)
 
 	int main(int argc, char *const * argv)
 	{
-		int r, opt; //i;
+		int r, opt;
 		char* addr = "127.0.0.1";
 		int port = 1234;
 		struct sockaddr_in local, remote;
@@ -1160,7 +1173,6 @@ static libusb_device_handle *tcp_libusb_handle(void *dev)
 		SOCKET listensocket;
 		socklen_t rlen;
 		fd_set readfds;
-		//u_long blockmode = 1;
 		dongle_info_t dongle_info;
 		pthread_t thread_ctrl; //-cs- for periodically reading the register values
 		int do_exit_thrd_ctrl = 0;
@@ -1168,7 +1180,11 @@ static libusb_device_handle *tcp_libusb_handle(void *dev)
 
 #ifdef _WIN32
 		WSADATA wsd;
-		i = WSAStartup(MAKEWORD(2, 2), &wsd);
+		int i = WSAStartup(MAKEWORD(2, 2), &wsd);	// declared here: unused elsewhere
+		if (i != 0) {
+			fprintf(stderr, "WSAStartup failed: %d\n", i);
+			return -1;
+		}
 		extern int getopt(int argc, char *const * argv, const char *__shortopts);
 #else
 		struct sigaction sigact, sigign;
@@ -1341,7 +1357,7 @@ static libusb_device_handle *tcp_libusb_handle(void *dev)
 		sigaction(SIGQUIT, &sigact, NULL);
 		sigaction(SIGPIPE, &sigign, NULL);
 #else
-		SetConsoleCtrlHandler((PHANDLER_ROUTINE)sighandler, TRUE);
+		SetConsoleCtrlHandler(console_ctrl_handler, TRUE);
 #endif
 
 		pthread_mutex_init(&ll_mutex, NULL);
