@@ -1072,6 +1072,14 @@ static libusb_device_handle *tcp_libusb_handle(void *dev)
 		if (r != AIRSPY_SUCCESS)
 			return r;
 
+		// Defensive: a zero-rate report would leave supported_samplerates[0]
+		// (used as the default rate below) indexing an empty array. Real
+		// hardware always reports rates; this only guards against a glitch.
+		if (fscount == 0) {
+			fprintf(stderr, "read_samplerates: device reports no supported sample rates\n");
+			return AIRSPY_ERROR_NOT_FOUND;
+		}
+
 		// Grow the buffer if this device reports more rates than it holds.
 		// The same device always reports the same count, but a reopen after a
 		// device change could report more, so allocating on demand avoids a
