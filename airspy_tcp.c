@@ -1387,7 +1387,11 @@ static libusb_device_handle *tcp_libusb_handle(void *dev)
 		// Started only after the listen socket is up, so a setup failure above
 		// can leave it uncreated (and therefore unjoined).
 		ctrl_thread_data_t ctrldata = { &dev, port + 1, 500000, addr, &do_exit_thrd_ctrl };
-		pthread_create(&thread_ctrl, NULL, &ctrl_thread_fn, (void *)(&ctrldata));
+		// A failed create must not be joined at out: (undefined behavior),
+		// so remember whether the thread exists.
+		int ctrl_thread_running = (pthread_create(&thread_ctrl, NULL, &ctrl_thread_fn, (void *)(&ctrldata)) == 0);
+		if (!ctrl_thread_running)
+			fprintf(stderr, "warning: control thread failed to start, tuner reports disabled\n");
 
 		printf("Use the device argument 'rtl_tcp=%s:%d' in OsmoSDR "
 			"(gr-osmosdr) source\n"
@@ -1479,8 +1483,28 @@ static libusb_device_handle *tcp_libusb_handle(void *dev)
 			pthread_attr_init(&attr);
 			pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_JOINABLE);
 			r = pthread_create(&tcp_worker_thread, &attr, tcp_worker, NULL);
+			if (r != 0) {
+				// No data thread: this session cannot work. Don't join an
+				// uncreated thread below.
+				fprintf(stderr, "pthread_create(tcp_worker) failed: %s\n", strerror(r));
+				pthread_attr_destroy(&attr);
+				closesocket(client_socket);
+				client_socket = -1;
+				continue;
+			}
 			r = pthread_create(&command_thread, &attr, command_worker, NULL);
 			pthread_attr_destroy(&attr);
+			if (r != 0) {
+				// No command thread: rx never starts and commands are never
+				// read. Wake tcp_worker (it may be waiting on cond), join it,
+				// then tear the session down.
+				fprintf(stderr, "pthread_create(command_worker) failed: %s\n", strerror(r));
+				mark_client_gone();
+				pthread_join(tcp_worker_thread, &status);
+				closesocket(client_socket);
+				client_socket = -1;
+				continue;
+			}
 
 			// rx is started (and owned) by command_worker itself; main only
 			// joins the threads and stops the stream below.
@@ -1548,7 +1572,8 @@ static libusb_device_handle *tcp_libusb_handle(void *dev)
 		// (The main do_exit flag does not reach this thread; it uses its
 		// own do_exit_thrd_ctrl.)
 		do_exit_thrd_ctrl = 1;
-		pthread_join(thread_ctrl, NULL);
+		if (ctrl_thread_running)
+			pthread_join(thread_ctrl, NULL);
 
 		if (dev != NULL)
 			airspy_close(dev);
