@@ -690,6 +690,18 @@ static libusb_device_handle *tcp_libusb_handle(void *dev)
 	}__attribute__((packed));
 
 
+	// Map tenths-of-dB to Airspy linearity gain index (0..21) and set it.
+	// The linearity steps are non-uniform, so this is a linear approximation
+	// with clamping. Returns AIRSPY_SUCCESS or the error from the library.
+	static int set_gain_db10(int gain_db10)
+	{
+		int idx = (gain_db10 * (AIRSPY_LINEARITY_GAIN_STEPS - 1)) / 496;
+		if (idx < 0) idx = 0;
+		if (idx > AIRSPY_LINEARITY_GAIN_STEPS - 1) idx = AIRSPY_LINEARITY_GAIN_STEPS - 1;
+		if (verbose) printf("set gain %d (%.1f dB) -> linearity index %d\n", gain_db10, gain_db10 / 10.0, idx);
+		return airspy_set_linearity_gain(dev, (uint8_t)idx);
+	}
+
 	static int set_agc(uint8_t value)
 	{
 		int r;
@@ -963,10 +975,15 @@ static libusb_device_handle *tcp_libusb_handle(void *dev)
 					set_samplerate(ntohl(cmd.param));
 				break;
 			case SET_GAIN_MODE://0x03
-				if (verbose) printf("set gain mode %d : not implemented \n", ntohl(cmd.param));
+				if (verbose) printf("set gain mode %d (%s)\n", ntohl(cmd.param), ntohl(cmd.param) ? "manual" : "auto");
+				r = set_agc(ntohl(cmd.param) ? 0 : 1);  // mode 0 = AGC on, mode 1 = manual
+				if (r != AIRSPY_SUCCESS)
+					fprintf(stderr, "set_agc() failed: %s (%d)\n", airspy_error_name((enum airspy_error)r), r);
+				break;
 			case SET_GAIN://0x04
-				//if (verbose) printf("set gain : %d\n", ntohl(cmd.param));
-				//airspy_set_linearity_gain(dev, (ntohl(cmd.param) + 250) / 37);
+				r = set_gain_db10(ntohl(cmd.param));
+				if (r != AIRSPY_SUCCESS)
+					fprintf(stderr, "airspy_set_linearity_gain() failed: %s (%d)\n", airspy_error_name((enum airspy_error)r), r);
 				break;
 			case SET_FREQUENCY_CORRECTION://0x05
 				if (verbose) printf("set freq correction %d\n", ntohl(cmd.param));
@@ -981,7 +998,10 @@ static libusb_device_handle *tcp_libusb_handle(void *dev)
 				if (verbose) printf("set test mode %d: not implemented\n", ntohl(cmd.param));
 				break;
 			case SET_AGC_MODE://0x08
-				//set_agc(ntohl(cmd.param));
+				// rtl-sdr maps this to the RTL2832U's device-level AGC (register 0x14 bit 4),
+				// which is a historical no-op on most RTL-SDR dongles. On Airspy there is no
+				// separate device AGC layer, so we leave this unimplemented to match rtl-sdr.
+				if (verbose) printf("set agc mode %d : not implemented (device AGC not applicable on Airspy)\n", ntohl(cmd.param));
 				break;
 			case SET_DIRECT_SAMPLING://0x09
 				if (verbose) printf("set direct sampling %d: not implemented\n", ntohl(cmd.param));
@@ -996,9 +1016,21 @@ static libusb_device_handle *tcp_libusb_handle(void *dev)
 				if (verbose) printf("set tuner xtal %d : not implemented\n", ntohl(cmd.param));
 				break;
 			case SET_TUNER_GAIN_BY_INDEX:
-				if (verbose) printf("set tuner gain by index %d \n", ntohl(cmd.param));
-				//airspy_set_linearity_gain(dev, ntohl(cmd.param));
-				airspy_set_vga_gain(dev, ntohl(cmd.param));
+				if (verbose) printf("set tuner gain by index %d\n", ntohl(cmd.param));
+				{
+					int idx = ntohl(cmd.param);
+					if (idx < 0) {
+						fprintf(stderr, "gain index %d is negative, clamping to 0\n", idx);
+						idx = 0;
+					}
+					if (idx >= AIRSPY_LINEARITY_GAIN_STEPS) {
+						if (verbose) printf("gain index %d exceeds %d, clamping to %d\n", idx, AIRSPY_LINEARITY_GAIN_STEPS - 1, AIRSPY_LINEARITY_GAIN_STEPS - 1);
+						idx = AIRSPY_LINEARITY_GAIN_STEPS - 1;
+					}
+					r = airspy_set_linearity_gain(dev, (uint8_t)idx);
+					if (r != AIRSPY_SUCCESS)
+						fprintf(stderr, "airspy_set_linearity_gain() failed: %s (%d)\n", airspy_error_name((enum airspy_error)r), r);
+				}
 				break;
 			case SET_BIAS_TEE:
 				if (verbose) printf("set bias tee %d\n", ntohl(cmd.param));
@@ -1334,23 +1366,26 @@ static libusb_device_handle *tcp_libusb_handle(void *dev)
 			}
 		}
 
-//		if (0 == gain) {
-//			/* Enable automatic gain */
-//		r = set_agc(1);
-//			if (r != AIRSPY_SUCCESS) {
-//				fprintf(stderr, "airspy_set agc failed: %s (%d)\n", airspy_error_name(rr), r);
-//			}
-//		} else {
-//			r = airspy_set_linearity_gain(dev, (gain + 250) / 37);
-//			if (r != AIRSPY_SUCCESS) {
-//				fprintf(stderr, "set gains failed: %s (%d)\n", airspy_error_name(rr), r);
-//				airspy_close(dev);
-//				airspy_exit();
-//				return -1;
-//			}
-
-//			if (verbose) fprintf(stderr, "Tuner gain set to %f dB.\n", gain / 10.0);
-//		}
+		// Set gain only if device is open (not in -r release mode)
+		if (dev != NULL) {
+			if (0 == gain) {
+				/* Enable automatic gain (rtl_tcp convention: -g 0 = AGC) */
+				r = set_agc(1);
+				if (r != AIRSPY_SUCCESS) {
+					fprintf(stderr, "set_agc() failed: %s (%d)\n", airspy_error_name((enum airspy_error)r), r);
+				}
+			} else {
+				/* Manual gain: map tenths-of-dB to linearity index */
+				r = set_gain_db10(gain);
+				if (r != AIRSPY_SUCCESS) {
+					fprintf(stderr, "airspy_set_linearity_gain() failed: %s (%d)\n", airspy_error_name((enum airspy_error)r), r);
+					airspy_close(dev);
+					airspy_exit();
+					return -1;
+				}
+				if (verbose) fprintf(stderr, "Tuner gain set to %f dB.\n", gain / 10.0);
+			}
+		}
 
 #ifndef _WIN32
 		sigact.sa_handler = sighandler;
@@ -1487,7 +1522,7 @@ static libusb_device_handle *tcp_libusb_handle(void *dev)
 				dongle_info.tuner_type |= BitWidth << 16;			// Byte index 7
 			}
 
-			dongle_info.tuner_gain_count = htonl(AIRSPY_VGA_GAIN_STEPS);
+			dongle_info.tuner_gain_count = htonl(AIRSPY_LINEARITY_GAIN_STEPS);
 
 			r = send(client_socket, (const char *)&dongle_info, sizeof(dongle_info), 0);
 			if (sizeof(dongle_info) != r) {
