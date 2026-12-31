@@ -167,6 +167,7 @@ void *ctrl_thread_fn(void *arg)
 		if (*pdev == NULL) {
 			printf("Control client rejected, device not open\n");
 			closesocket(controlSocket);
+			controlSocket = -1;	// a shutdown reaching close: must not re-close the stale fd
 			continue;
 		}
 
