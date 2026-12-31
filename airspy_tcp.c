@@ -131,7 +131,7 @@ extern "C" {
 #endif
 
 
-	static SOCKET client_socket;
+	static SOCKET client_socket = -1;	// -1 when no session is active
 
 	static pthread_t tcp_worker_thread;
 	static pthread_t command_thread;
@@ -1443,6 +1443,7 @@ static libusb_device_handle *tcp_libusb_handle(void *dev)
 					}
 					fprintf(stderr, "device (re)open failed: %s (%d)\n", airspy_error_name((enum airspy_error)r), r);
 					closesocket(client_socket);
+					client_socket = -1;
 					continue;
 				}
 
@@ -1467,6 +1468,7 @@ static libusb_device_handle *tcp_libusb_handle(void *dev)
 			if (sizeof(dongle_info) != r) {
 				fprintf(stderr, "failed to send dongle information\n");
 				closesocket(client_socket);
+				client_socket = -1;
 				continue;	// one bad client must not kill the server
 			}
 
@@ -1487,6 +1489,7 @@ static libusb_device_handle *tcp_libusb_handle(void *dev)
 			pthread_join(command_thread, &status);
 
 			closesocket(client_socket);
+			client_socket = -1;
 
 			if (rx_active) {
 				printf("stop rx\n");
@@ -1551,7 +1554,11 @@ static libusb_device_handle *tcp_libusb_handle(void *dev)
 			airspy_close(dev);
 		airspy_exit();
 		closesocket(listensocket);
-		if (client_socket > 0)	// avoid closing fd 0 when no client connected
+		// Every close in the accept loop resets client_socket to -1, so this
+		// only fires if a session was somehow still open at shutdown. Without
+		// the reset a stale fd number could have been reused in between, and
+		// we would close an unrelated descriptor.
+		if (client_socket != -1)
 			closesocket(client_socket);
 #ifdef _WIN32
 	WSACleanup();
