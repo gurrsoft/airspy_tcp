@@ -368,12 +368,6 @@ static libusb_device_handle *tcp_libusb_handle(void *dev)
 		return (r == len) ? 0 : -1;
 	}
 
-	void airspy_set_i2c_repeater(struct airspy_device *dev, int on)
-	{
-		airspy_demod_write_reg(dev, 1, 0x01, on ? 0x18 : 0x10, 1);
-	}
-
-
 	// Written by main (reset per session) and read by the control thread;
 	// volatile so every poll reloads it instead of caching in a register.
 	static volatile sig_atomic_t started = 0;
@@ -393,7 +387,6 @@ static libusb_device_handle *tcp_libusb_handle(void *dev)
 				//usleep(1000000);
 				continue;
 			}
-			//airspy_set_i2c_repeater(dev, 1);
 			//r = airspy_r820t_read(dev, i, &data[i]);
 
 			libusb_device_handle* devh = tcp_libusb_handle(dev);
